@@ -10,7 +10,10 @@ import {
 } from 'app/(game)/(village-slug)/components/building-layout';
 import { ErrorBag } from 'app/(game)/(village-slug)/components/error-bag';
 import { useCurrentVillage } from 'app/(game)/(village-slug)/hooks/current-village/use-current-village';
-import { useDeveloperActions } from 'app/(game)/(village-slug)/hooks/use-developer-actions';
+import {
+  type ImportBuildOrderResult,
+  useDeveloperActions,
+} from 'app/(game)/(village-slug)/hooks/use-developer-actions';
 import { useDeveloperSettings } from 'app/(game)/(village-slug)/hooks/use-developer-settings';
 import { useHero } from 'app/(game)/(village-slug)/hooks/use-hero';
 import { useHeroAdventures } from 'app/(game)/(village-slug)/hooks/use-hero-adventures';
@@ -69,6 +72,7 @@ export const DeveloperToolsConsole = ({
     killHero,
     adjustLoyalty,
     adjustCulturePoints,
+    importBuildOrder,
   } = useDeveloperActions();
   const { hero, isHeroAlive } = useHero();
   const { available: adventurePoints } = useHeroAdventures();
@@ -76,6 +80,78 @@ export const DeveloperToolsConsole = ({
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [amount, setAmount] = useState(1);
+  const [buildOrderMessage, setBuildOrderMessage] = useState<string | null>(
+    null,
+  );
+
+  const describeImport = ({
+    scheduled,
+    skipped,
+    stoppedAt,
+  }: ImportBuildOrderResult) => {
+    const parts = [t('Queued {{count}} upgrades.', { count: scheduled })];
+    const alreadyBuilt = skipped.filter(({ kind }) => kind === 'already-built');
+    if (alreadyBuilt.length > 0) {
+      parts.push(
+        t('Already built in this village: {{buildings}}.', {
+          buildings: alreadyBuilt
+            .map(({ reason }) => {
+              const [buildingId, level] = reason.split(' ');
+              return `${t(`BUILDINGS.${buildingId}.NAME`)} ${level}`;
+            })
+            .join(', '),
+        }),
+      );
+    }
+    const settlers = skipped.filter(({ reason }) => reason === 'settler');
+    const celebrations = skipped.filter(
+      ({ reason }) => reason === 'celebration',
+    );
+    if (settlers.length > 0 || celebrations.length > 0) {
+      parts.push(
+        t(
+          'Not in the queue: {{settlers}} settlers, {{celebrations}} celebrations. Start them by hand for now (Residence, Town Hall).',
+          { settlers: settlers.length, celebrations: celebrations.length },
+        ),
+      );
+    }
+    if (stoppedAt) {
+      parts.push(
+        t('Stopped at order {{index}}: {{reason}}', {
+          index: stoppedAt.index + 1,
+          reason: stoppedAt.reason,
+        }),
+      );
+    }
+    return parts.join(' ');
+  };
+
+  const handleBuildOrderFile = async (file: File | undefined) => {
+    if (!file) {
+      return;
+    }
+
+    try {
+      const data = JSON.parse(await file.text());
+      const orders = Array.isArray(data) ? data : data.orders;
+      if (!Array.isArray(orders)) {
+        setBuildOrderMessage(t('The file has no "orders" list.'));
+        return;
+      }
+      setBuildOrderMessage(t('Loading...'));
+      importBuildOrder(
+        { orders },
+        {
+          onSuccess: (result) => setBuildOrderMessage(describeImport(result)),
+          onError: (error) => setBuildOrderMessage(error.message),
+        },
+      );
+    } catch (error) {
+      setBuildOrderMessage(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
 
   const { level } = useMemo(() => {
     return calculateHeroLevel(hero.stats.experience);
@@ -480,6 +556,26 @@ export const DeveloperToolsConsole = ({
                     </div>
                   ))}
                 </div>
+              </SectionContent>
+
+              <Separator orientation="horizontal" />
+
+              <SectionContent>
+                <Text as="h3">{t('Build order')}</Text>
+                <Text>
+                  {t(
+                    "Load a TraviSim build order (JSON from travisim.export) into this village's building queue. Turns on the waiting building queue and one building slot for Romans.",
+                  )}
+                </Text>
+                <Input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => {
+                    handleBuildOrderFile(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                {buildOrderMessage && <Text>{buildOrderMessage}</Text>}
               </SectionContent>
 
               <Separator orientation="horizontal" />

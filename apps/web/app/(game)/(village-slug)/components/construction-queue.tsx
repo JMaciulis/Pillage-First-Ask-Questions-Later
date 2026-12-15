@@ -26,6 +26,7 @@ import {
   type ConstructionQueueDragHandlers,
   useConstructionQueueDrag,
 } from 'app/(game)/(village-slug)/hooks/use-construction-queue-drag';
+import { useDeveloperSettings } from 'app/(game)/(village-slug)/hooks/use-developer-settings';
 import { useGameLayoutState } from 'app/(game)/(village-slug)/hooks/use-game-layout-state';
 import {
   type ScheduledBuildingUpgrade,
@@ -399,11 +400,17 @@ const ConstructionQueueContent = ({
     setSelectedEventKey(null);
   });
 
+  // Local testing (fork): the waiting building queue has no size limit
+  const { isWaitingBuildingQueueEnabled } =
+    useDeveloperSettings().developerSettings;
   const totalSlotsCount = 5;
   const emptySlotsCount = Math.max(0, totalSlotsCount - orderedEvents.length);
 
   // TODO: We've had reports of a bug where emptySlots is less than 0. We're manually reporting the issue, remove this code block once resolved.
-  if (totalSlotsCount - orderedEvents.length < 0) {
+  if (
+    !isWaitingBuildingQueueEnabled &&
+    totalSlotsCount - orderedEvents.length < 0
+  ) {
     faro.api.pushError(
       new Error(
         `Invalid array length at ConstructionQueue${JSON.stringify({
@@ -477,7 +484,7 @@ const ConstructionQueueContent = ({
       {isExtended && (
         <>
           {totalCost}
-          <ul className="flex max-w-full flex-col items-stretch gap-1 overflow-visible rounded-xs rounded-l-none border-border bg-background/80 p-1 shadow-xs transition-[background-color,border-color,color]">
+          <ul className="flex max-h-[60vh] max-w-full flex-col items-stretch gap-1 overflow-y-auto overscroll-contain rounded-xs rounded-l-none border-border bg-background/80 p-1 shadow-xs transition-[background-color,border-color,color]">
             {slots.map((slot) => renderSlot(slot, true))}
           </ul>
         </>
@@ -503,7 +510,9 @@ const ConstructionQueueContent = ({
               <LuChevronUp className="text-2xl" />
             )}
             <span className="min-w-7 text-center text-xs font-semibold tabular-nums leading-none">
-              {orderedEvents.length}/{totalSlotsCount}
+              {isWaitingBuildingQueueEnabled
+                ? orderedEvents.length
+                : `${orderedEvents.length}/${totalSlotsCount}`}
             </span>
           </button>
         </li>

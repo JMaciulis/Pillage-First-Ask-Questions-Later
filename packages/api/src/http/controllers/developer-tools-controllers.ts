@@ -7,6 +7,10 @@ import { heroSchema } from '@pillage-first/types/models/hero';
 import { resourceSchema } from '@pillage-first/types/models/resource';
 import { tileIdSchema } from '@pillage-first/types/models/tile';
 import { materializeHeroAdventurePointsAt } from '../../utils/adventures';
+import {
+  buildOrderEntrySchema,
+  importBuildOrder,
+} from '../../utils/build-order-import';
 import { addPlayerCulturePoints } from '../../utils/culture-points';
 import { onHeroDeath } from '../../utils/hero';
 import { adjustLoyalty } from '../../utils/loyalty';
@@ -399,4 +403,45 @@ export const adjustVillageLoyalty = createController(
   },
 )(({ database, path: { tileId }, body: { amount } }) => {
   adjustLoyalty(database, tileId, amount);
+});
+
+// Local testing (fork): load a TraviSim build order into the village's
+// waiting building queue. Turns on the waiting queue and the single Roman slot.
+export const importVillageBuildOrder = createController(
+  '/developer/villages/:villageId/build-order',
+  'post',
+  {
+    summary: 'Import a TraviSim build order into the building queue',
+    requestParams: {
+      path: z.strictObject({
+        villageId: z.coerce.number().int().positive(),
+      }),
+    },
+    requestBody: z.looseObject({
+      orders: z.array(buildOrderEntrySchema),
+    }),
+    response: z.strictObject({
+      scheduled: z.number(),
+      skipped: z.array(
+        z.strictObject({
+          index: z.number(),
+          kind: z.enum(['already-built', 'unsupported']),
+          reason: z.string(),
+        }),
+      ),
+      stoppedAt: z
+        .strictObject({ index: z.number(), reason: z.string() })
+        .nullable(),
+    }),
+  },
+)(({ database, path: { villageId }, body: { orders } }) => {
+  let result: ReturnType<typeof importBuildOrder> | undefined;
+
+  database.transaction((db) => {
+    result = importBuildOrder(db, villageId, orders);
+  });
+
+  triggerKick();
+
+  return result!;
 });
