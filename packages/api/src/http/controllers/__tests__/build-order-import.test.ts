@@ -1,0 +1,132 @@
+import { describe, expect, test } from 'vitest';
+import { z } from 'zod';
+import { prepareTestDatabase } from '@pillage-first/api/testing';
+import type { DbFacade } from '@pillage-first/utils/facades/database';
+import {
+  getDeveloperSettings,
+  importVillageBuildOrder,
+} from '../developer-tools-controllers';
+import { getScheduledBuildingUpgrades } from '../scheduled-building-upgrades-controllers';
+import { createControllerArgs } from './utils/controller-args';
+
+const villageId = 1;
+
+const setResources = (database: DbFacade, amount: number) => {
+  database.exec({
+    sql: `
+      UPDATE resource_sites
+      SET wood = $amount, clay = $amount, iron = $amount, wheat = $amount,
+        updated_at = $now
+      WHERE tile_id = (SELECT tile_id FROM villages WHERE id = $village_id);
+    `,
+    bind: { $amount: amount, $now: Date.now(), $village_id: villageId },
+  });
+};
+
+const runImport = (database: DbFacade, orders: unknown[]) =>
+  importVillageBuildOrder(
+    database,
+    createControllerArgs({ path: { villageId }, body: { orders } }),
+  ) as {
+    scheduled: number;
+    skipped: { index: number; reason: string }[];
+    stoppedAt: { index: number; reason: string } | null;
+  };
+
+const fieldLevel = (database: DbFacade, buildingId: string, nth: number) =>
+  database.selectObjects({
+    sql: `
+      SELECT bf.field_id AS fieldId, bf.level
+      FROM building_fields bf
+      JOIN building_ids bi ON bi.id = bf.building_id
+      WHERE bf.village_id = $village_id AND bi.building = $building_id
+        AND bf.field_id <= 18
+      ORDER BY bf.field_id;
+    `,
+    bind: { $village_id: villageId, $building_id: buildingId },
+    schema: z.strictObject({ fieldId: z.number(), level: z.number() }),
+  })[nth - 1];
+
+describe('build order import (local testing)', () => {
+  test('turns on both switches and queues the orders in order', async () => {
+    using database = await prepareTestDatabase();
+    setResources(database, 0);
+    const clay2 = fieldLevel(database, 'CLAY_PIT', 2);
+
+    const result = runImport(database, [
+      {
+        type: 'upgrade',
+        name: 'clay_2',
+        pf: 'CLAY_PIT',
+        nth: 2,
+        level: clay2.level + 1,
+      },
+      {
+        type: 'upgrade',
+        name: 'clay_2',
+        pf: 'CLAY_PIT',
+        nth: 2,
+        level: clay2.level + 2,
+      },
+      {
+        type: 'upgrade',
+        name: 'warehouse',
+        pf: 'WAREHOUSE',
+        site: 30,
+        level: 1,
+      },
+      { type: 'settler' },
+    ]);
+
+    expect(result.stoppedAt).toBeNull();
+    expect(result.scheduled).toBe(3);
+    expect(result.skipped).toStrictEqual([
+      { index: 3, reason: 'settler is not supported by the import yet' },
+    ]);
+
+    const settings = getDeveloperSettings(database, createControllerArgs({}));
+    expect(settings.isWaitingBuildingQueueEnabled).toBe(true);
+    expect(settings.isSingleBuildingQueueEnabled).toBe(true);
+
+    const queue = getScheduledBuildingUpgrades(
+      database,
+      createControllerArgs({ path: { villageId } }),
+    );
+    expect(
+      queue.map(({ buildingFieldId, buildingId, level }) => [
+        buildingFieldId,
+        buildingId,
+        level,
+      ]),
+    ).toStrictEqual([
+      [clay2.fieldId, 'CLAY_PIT', clay2.level + 1],
+      [clay2.fieldId, 'CLAY_PIT', clay2.level + 2],
+      [expect.any(Number), 'WAREHOUSE', 1],
+    ]);
+  });
+
+  test('skips levels the village already has and stops at a gap', async () => {
+    using database = await prepareTestDatabase();
+    setResources(database, 0);
+    const wood1 = fieldLevel(database, 'WOODCUTTER', 1);
+
+    const result = runImport(database, [
+      {
+        type: 'upgrade',
+        name: 'wood_1',
+        pf: 'WOODCUTTER',
+        nth: 1,
+        level: wood1.level === 0 ? 1 : wood1.level,
+      },
+      {
+        type: 'upgrade',
+        name: 'wood_1',
+        pf: 'WOODCUTTER',
+        nth: 1,
+        level: wood1.level + 5,
+      },
+    ]);
+
+    expect(result.stoppedAt?.index).toBe(1);
+  });
+});

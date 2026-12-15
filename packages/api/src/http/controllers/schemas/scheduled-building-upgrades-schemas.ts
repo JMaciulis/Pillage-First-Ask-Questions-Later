@@ -27,7 +27,8 @@ export const scheduleBuildingUpgradeSchema = z
 export const reorderScheduledBuildingUpgradesSchema = z.strictObject({
   scheduledUpgradeIds: z
     .array(z.int().positive())
-    .max(5)
+    // Local testing (fork): the waiting building queue can be longer than 5
+    .max(1000)
     .refine((ids) => new Set(ids).size === ids.length, {
       message: 'Scheduled upgrade IDs must be unique',
     }),

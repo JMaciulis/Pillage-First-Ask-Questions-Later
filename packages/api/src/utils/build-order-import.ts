@@ -1,0 +1,200 @@
+import { z } from 'zod';
+import type { Building } from '@pillage-first/types/models/building';
+import { buildingIdSchema } from '@pillage-first/types/models/building';
+import type { DbFacade } from '@pillage-first/utils/facades/database';
+import { scheduleBuildingUpgradeForVillage } from '../http/controllers/scheduled-building-upgrades-controllers';
+import { selectScheduledBuildingVirtualLevelQuery } from '../queries/scheduled-building-upgrades-queries';
+import { nullableBuildingLevelSchema } from './zod/building-schemas';
+
+// Local testing (fork): load a build order exported from TraviSim
+// (`python -m travisim.export`, format "travisim-build-order/1") into the
+// waiting building queue of one village.
+
+export const buildOrderEntrySchema = z.looseObject({
+  type: z.enum(['upgrade', 'settler', 'celebration']),
+  // TraviSim name, like "wood_2", "main_building" or "warehouse_2"
+  name: z.string().optional(),
+  pf: buildingIdSchema.optional(),
+  level: z.int().positive().optional(),
+  // Fields: wood_2 is the 2nd woodcutter field of the village, by field id
+  nth: z.int().positive().optional(),
+  // Buildings: TraviSim building site, used when it is free in Pillage First
+  site: z.int().nullable().optional(),
+});
+
+export type BuildOrderEntry = z.infer<typeof buildOrderEntrySchema>;
+
+export type BuildOrderImportResult = {
+  scheduled: number;
+  skipped: { index: number; reason: string }[];
+  stoppedAt: { index: number; reason: string } | null;
+};
+
+const RALLY_POINT_FIELD_ID = 39;
+const BUILDING_SITES = Array.from({ length: 20 }, (_, i) => 19 + i); // 19-38
+
+const fieldRowSchema = z.strictObject({
+  fieldId: z.number(),
+  buildingId: buildingIdSchema,
+  level: z.number(),
+});
+
+const selectVillageFields = (database: DbFacade, villageId: number) =>
+  database.selectObjects({
+    sql: `
+      SELECT bf.field_id AS fieldId, bi.building AS buildingId, bf.level
+      FROM building_fields bf
+      JOIN building_ids bi ON bi.id = bf.building_id
+      WHERE bf.village_id = $village_id
+      ORDER BY bf.field_id;
+    `,
+    bind: { $village_id: villageId },
+    schema: fieldRowSchema,
+  });
+
+export const importBuildOrder = (
+  database: DbFacade,
+  villageId: number,
+  orders: BuildOrderEntry[],
+): BuildOrderImportResult => {
+  const result: BuildOrderImportResult = {
+    scheduled: 0,
+    skipped: [],
+    stoppedAt: null,
+  };
+
+  // The import only makes sense with both local testing switches on
+  database.exec({
+    sql: `
+      UPDATE developer_settings
+      SET is_waiting_building_queue_enabled = 1,
+        is_single_building_queue_enabled = 1;
+    `,
+  });
+
+  // TraviSim building name -> Pillage First field id
+  const fieldIdByName = new Map<string, number>();
+
+  const findFieldId = (
+    order: BuildOrderEntry,
+    pf: Building['id'],
+  ): number | string => {
+    const fields = selectVillageFields(database, villageId);
+
+    if (order.nth !== undefined) {
+      const ofType = fields.filter(
+        ({ fieldId, buildingId }) => fieldId <= 18 && buildingId === pf,
+      );
+      const field = ofType[order.nth - 1];
+      return field
+        ? field.fieldId
+        : `village has only ${ofType.length} ${pf} fields`;
+    }
+
+    const name = order.name ?? pf;
+    const known = fieldIdByName.get(name);
+    if (known !== undefined) {
+      return known;
+    }
+
+    const claimed = new Set(fieldIdByName.values());
+    const existing = fields.find(
+      ({ fieldId, buildingId }) =>
+        fieldId > 18 && buildingId === pf && !claimed.has(fieldId),
+    );
+    if (existing) {
+      return existing.fieldId;
+    }
+
+    if (pf === 'RALLY_POINT') {
+      return RALLY_POINT_FIELD_ID;
+    }
+
+    const occupied = new Set([...claimed, ...fields.map((f) => f.fieldId)]);
+    const preferred = order.site ?? null;
+    if (
+      preferred !== null &&
+      BUILDING_SITES.includes(preferred) &&
+      !occupied.has(preferred)
+    ) {
+      return preferred;
+    }
+
+    const free = BUILDING_SITES.find((site) => !occupied.has(site));
+    return free ?? 'no free building site';
+  };
+
+  for (const [index, order] of orders.entries()) {
+    if (order.type !== 'upgrade') {
+      result.skipped.push({
+        index,
+        reason: `${order.type} is not supported by the import yet`,
+      });
+      continue;
+    }
+
+    const { pf, level } = order;
+    if (pf === undefined || level === undefined) {
+      result.stoppedAt = { index, reason: 'upgrade needs "pf" and "level"' };
+      break;
+    }
+
+    const fieldIdOrError = findFieldId(order, pf);
+    if (typeof fieldIdOrError === 'string') {
+      result.stoppedAt = { index, reason: fieldIdOrError };
+      break;
+    }
+    const buildingFieldId = fieldIdOrError;
+
+    const virtualLevel =
+      database.selectValue({
+        sql: selectScheduledBuildingVirtualLevelQuery,
+        bind: {
+          $village_id: villageId,
+          $building_field_id: buildingFieldId,
+          $building_id: pf,
+        },
+        schema: nullableBuildingLevelSchema,
+      }) ?? 0;
+
+    if (level <= virtualLevel) {
+      result.skipped.push({
+        index,
+        reason: `${order.name ?? pf} is already at level ${virtualLevel}`,
+      });
+      if (order.name !== undefined && order.nth === undefined) {
+        fieldIdByName.set(order.name, buildingFieldId);
+      }
+      continue;
+    }
+
+    if (level > virtualLevel + 1) {
+      result.stoppedAt = {
+        index,
+        reason: `${order.name ?? pf} is at level ${virtualLevel}, the order wants level ${level}`,
+      };
+      break;
+    }
+
+    try {
+      scheduleBuildingUpgradeForVillage(database, villageId, {
+        buildingId: pf,
+        buildingFieldId,
+        level,
+      });
+    } catch (error) {
+      result.stoppedAt = {
+        index,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+      break;
+    }
+
+    if (order.nth === undefined) {
+      fieldIdByName.set(order.name ?? pf, buildingFieldId);
+    }
+    result.scheduled += 1;
+  }
+
+  return result;
+};

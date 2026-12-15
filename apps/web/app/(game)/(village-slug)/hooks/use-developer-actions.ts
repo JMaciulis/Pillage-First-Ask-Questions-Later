@@ -11,10 +11,12 @@ import {
   currentVillageCacheKey,
   developerSettingsCacheKey,
   effectsCacheKey,
+  eventsCacheKey,
   heroCacheKey,
   heroInventoryCacheKey,
   heroLoadoutCacheKey,
   loyaltyCacheKey,
+  scheduledBuildingUpgradesCacheKey,
   villageCelebrationCacheKey,
   villageTroopsCacheKey,
 } from 'app/(game)/constants/query-keys';
@@ -39,6 +41,14 @@ type SpawnHeroItemArgs = {
 };
 
 type AdjustLoyaltyArgs = { amount: number };
+
+// Local testing (fork): TraviSim build order import
+type ImportBuildOrderArgs = { orders: Record<string, unknown>[] };
+export type ImportBuildOrderResult = {
+  scheduled: number;
+  skipped: { index: number; reason: string }[];
+  stoppedAt: { index: number; reason: string } | null;
+};
 type AdjustCulturePointsArgs = { amount: -10_000 | -1000 | 1000 | 10_000 };
 
 export const useDeveloperActions = () => {
@@ -196,7 +206,35 @@ export const useDeveloperActions = () => {
     },
   );
 
+  const { mutate: importBuildOrder } = useMutation<
+    ImportBuildOrderResult,
+    Error,
+    ImportBuildOrderArgs
+  >({
+    mutationFn: async ({ orders }) => {
+      const { data } = await apiClient.post(
+        '/developer/villages/:villageId/build-order',
+        {
+          path: { villageId: currentVillage.id },
+          // The file's contents are checked by the API's schema
+          body: { orders } as never,
+        },
+      );
+
+      return data;
+    },
+    onSuccess: async (_, _args, _onMutateResult, context) => {
+      await invalidateQueries(context, [
+        [developerSettingsCacheKey],
+        [scheduledBuildingUpgradesCacheKey],
+        [eventsCacheKey],
+        [currentVillageCacheKey],
+      ]);
+    },
+  });
+
   return {
+    importBuildOrder,
     adjustCulturePoints,
     updateDeveloperSetting,
     updateVillageResources,
