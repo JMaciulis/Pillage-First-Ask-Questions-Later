@@ -26,7 +26,13 @@ export type BuildOrderEntry = z.infer<typeof buildOrderEntrySchema>;
 
 export type BuildOrderImportResult = {
   scheduled: number;
-  skipped: { index: number; reason: string }[];
+  // already-built: Pillage First already has this level (its villages start
+  // with some buildings); unsupported: settlers and celebrations, for now
+  skipped: {
+    index: number;
+    kind: 'already-built' | 'unsupported';
+    reason: string;
+  }[];
   stoppedAt: { index: number; reason: string } | null;
 };
 
@@ -128,7 +134,8 @@ export const importBuildOrder = (
     if (order.type !== 'upgrade') {
       result.skipped.push({
         index,
-        reason: `${order.type} is not supported by the import yet`,
+        kind: 'unsupported',
+        reason: order.type,
       });
       continue;
     }
@@ -160,7 +167,8 @@ export const importBuildOrder = (
     if (level <= virtualLevel) {
       result.skipped.push({
         index,
-        reason: `${order.name ?? pf} is already at level ${virtualLevel}`,
+        kind: 'already-built',
+        reason: `${pf} ${level}`,
       });
       if (order.name !== undefined && order.nth === undefined) {
         fieldIdByName.set(order.name, buildingFieldId);

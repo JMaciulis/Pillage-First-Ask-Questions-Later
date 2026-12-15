@@ -423,7 +423,11 @@ export const importVillageBuildOrder = createController(
     response: z.strictObject({
       scheduled: z.number(),
       skipped: z.array(
-        z.strictObject({ index: z.number(), reason: z.string() }),
+        z.strictObject({
+          index: z.number(),
+          kind: z.enum(['already-built', 'unsupported']),
+          reason: z.string(),
+        }),
       ),
       stoppedAt: z
         .strictObject({ index: z.number(), reason: z.string() })

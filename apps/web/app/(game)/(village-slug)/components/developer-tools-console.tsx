@@ -90,19 +90,34 @@ export const DeveloperToolsConsole = ({
     stoppedAt,
   }: ImportBuildOrderResult) => {
     const parts = [t('Queued {{count}} upgrades.', { count: scheduled })];
-    if (skipped.length > 0) {
+    const alreadyBuilt = skipped.filter(({ kind }) => kind === 'already-built');
+    if (alreadyBuilt.length > 0) {
       parts.push(
-        t('Skipped {{count}}: {{reasons}}', {
-          count: skipped.length,
-          reasons: skipped
-            .map(({ index, reason }) => `#${index + 1} ${reason}`)
-            .join('; '),
+        t('Already built in this village: {{buildings}}.', {
+          buildings: alreadyBuilt
+            .map(({ reason }) => {
+              const [buildingId, level] = reason.split(' ');
+              return `${t(`BUILDINGS.${buildingId}.NAME`)} ${level}`;
+            })
+            .join(', '),
         }),
+      );
+    }
+    const settlers = skipped.filter(({ reason }) => reason === 'settler');
+    const celebrations = skipped.filter(
+      ({ reason }) => reason === 'celebration',
+    );
+    if (settlers.length > 0 || celebrations.length > 0) {
+      parts.push(
+        t(
+          'Not in the queue: {{settlers}} settlers, {{celebrations}} celebrations. Start them by hand for now (Residence, Town Hall).',
+          { settlers: settlers.length, celebrations: celebrations.length },
+        ),
       );
     }
     if (stoppedAt) {
       parts.push(
-        t('Stopped at #{{index}}: {{reason}}', {
+        t('Stopped at order {{index}}: {{reason}}', {
           index: stoppedAt.index + 1,
           reason: stoppedAt.reason,
         }),

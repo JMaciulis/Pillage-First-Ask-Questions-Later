@@ -46,7 +46,11 @@ type AdjustLoyaltyArgs = { amount: number };
 type ImportBuildOrderArgs = { orders: Record<string, unknown>[] };
 export type ImportBuildOrderResult = {
   scheduled: number;
-  skipped: { index: number; reason: string }[];
+  skipped: {
+    index: number;
+    kind: 'already-built' | 'unsupported';
+    reason: string;
+  }[];
   stoppedAt: { index: number; reason: string } | null;
 };
 type AdjustCulturePointsArgs = { amount: -10_000 | -1000 | 1000 | 10_000 };

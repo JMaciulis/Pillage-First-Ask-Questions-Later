@@ -29,7 +29,7 @@ const runImport = (database: DbFacade, orders: unknown[]) =>
     createControllerArgs({ path: { villageId }, body: { orders } }),
   ) as {
     scheduled: number;
-    skipped: { index: number; reason: string }[];
+    skipped: { index: number; kind: string; reason: string }[];
     stoppedAt: { index: number; reason: string } | null;
   };
 
@@ -81,7 +81,7 @@ describe('build order import (local testing)', () => {
     expect(result.stoppedAt).toBeNull();
     expect(result.scheduled).toBe(3);
     expect(result.skipped).toStrictEqual([
-      { index: 3, reason: 'settler is not supported by the import yet' },
+      { index: 3, kind: 'unsupported', reason: 'settler' },
     ]);
 
     const settings = getDeveloperSettings(database, createControllerArgs({}));
