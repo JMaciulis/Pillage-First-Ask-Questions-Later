@@ -490,6 +490,7 @@ export const promoteNextScheduledBuildingUpgrade = (
       if (snapshot) {
         logBuildOrderStart(database, {
           villageId,
+          buildingId: scheduledUpgrade.buildingId,
           buildingFieldId: scheduledUpgrade.buildingFieldId,
           level: scheduledUpgrade.level,
           startedAt,

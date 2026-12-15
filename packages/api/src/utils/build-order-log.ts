@@ -35,6 +35,19 @@ export const ensureBuildOrderTables = (database: DbFacade): void => {
       );
     `,
   });
+
+  // Added later: the building type, so buildings still match after they are
+  // moved to another site (village layout rearranging changes the field id)
+  const hasBuildingId =
+    database.selectValue({
+      sql: "SELECT COUNT(*) FROM pragma_table_info('build_order_log') WHERE name = 'building_id';",
+      schema: z.number(),
+    }) === 1;
+  if (!hasBuildingId) {
+    database.exec({
+      sql: 'ALTER TABLE build_order_log ADD COLUMN building_id TEXT;',
+    });
+  }
 };
 
 const buildOrderTablesExist = (database: DbFacade): boolean =>
@@ -102,6 +115,7 @@ export const logBuildOrderStart = (
   database: DbFacade,
   args: {
     villageId: number;
+    buildingId: string;
     buildingFieldId: number;
     level: number;
     startedAt: number;
@@ -111,6 +125,7 @@ export const logBuildOrderStart = (
   if (!buildOrderTablesExist(database)) {
     return;
   }
+  ensureBuildOrderTables(database);
 
   const duration =
     database.selectValue({
@@ -137,18 +152,19 @@ export const logBuildOrderStart = (
   database.exec({
     sql: `
       INSERT INTO build_order_log (
-        village_id, building_field_id, level, started_at, duration,
+        village_id, building_id, building_field_id, level, started_at, duration,
         wood, clay, iron, wheat,
         wood_production, clay_production, iron_production, wheat_production
       )
       VALUES (
-        $village_id, $field_id, $level, $started_at, $duration,
+        $village_id, $building_id, $field_id, $level, $started_at, $duration,
         $wood, $clay, $iron, $wheat,
         $wood_p, $clay_p, $iron_p, $wheat_p
       );
     `,
     bind: {
       $village_id: args.villageId,
+      $building_id: args.buildingId,
       $field_id: args.buildingFieldId,
       $level: args.level,
       $started_at: args.startedAt,
@@ -166,6 +182,7 @@ export const logBuildOrderStart = (
 };
 
 const logRowSchema = z.strictObject({
+  building_id: z.string().nullable(),
   building_field_id: z.number(),
   level: z.number(),
   started_at: z.number(),
@@ -220,6 +237,7 @@ const importedOrderSchema = z.looseObject({
   name: z.string().optional(),
   pf: z.string().optional(),
   level: z.number().optional(),
+  nth: z.number().optional(),
   day: z.number().optional(),
   buildMinutes: z.number().optional(),
   fieldId: z.number().nullable().optional(),
@@ -256,12 +274,13 @@ export const getBuildOrderComparison = (
   if (!imported) {
     return { importedAt: null, now, rows: [] };
   }
+  ensureBuildOrderTables(database);
 
   const orders = z.array(importedOrderSchema).parse(JSON.parse(imported.data));
 
   const logRows = database.selectObjects({
     sql: `
-      SELECT building_field_id, level, started_at, duration,
+      SELECT building_id, building_field_id, level, started_at, duration,
         wood, clay, iron, wheat,
         wood_production, clay_production, iron_production, wheat_production
       FROM build_order_log
@@ -275,6 +294,21 @@ export const getBuildOrderComparison = (
   const logByFieldAndLevel = new Map(
     logRows.map((row) => [`${row.building_field_id}:${row.level}`, row]),
   );
+  // Buildings match by type and level, in start order: a building moved to
+  // another site keeps its type but gets a new field id
+  const logsByBuildingAndLevel = new Map<string, typeof logRows>();
+  for (const row of logRows) {
+    if (row.building_id === null) {
+      continue;
+    }
+    const key = `${row.building_id}:${row.level}`;
+    logsByBuildingAndLevel.set(key, [
+      ...(logsByBuildingAndLevel.get(key) ?? []),
+      row,
+    ]);
+  }
+  const takeBuildingLog = (pf: string, level: number) =>
+    logsByBuildingAndLevel.get(`${pf}:${level}`)?.shift();
 
   const rows = orders.map((order, index) => {
     const sim =
@@ -291,10 +325,17 @@ export const getBuildOrderComparison = (
               : null,
           };
 
+    const isBuilding =
+      order.nth === undefined &&
+      order.pf !== undefined &&
+      order.level !== undefined;
     const log =
-      order.fieldId != null && order.level !== undefined
+      (isBuilding
+        ? takeBuildingLog(order.pf as string, order.level as number)
+        : undefined) ??
+      (order.fieldId != null && order.level !== undefined
         ? logByFieldAndLevel.get(`${order.fieldId}:${order.level}`)
-        : undefined;
+        : undefined);
 
     const actual = log
       ? {

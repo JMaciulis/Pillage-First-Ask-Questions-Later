@@ -223,4 +223,30 @@ describe('build order import (local testing)', () => {
     // Still queued behind the first one
     expect(rows[1].actual).toBeNull();
   });
+
+  test('matches a building moved to another site by type and level', async () => {
+    using database = await prepareTestDatabase();
+
+    runImport(database, [
+      {
+        type: 'upgrade',
+        name: 'cranny',
+        pf: 'CRANNY',
+        site: 25,
+        level: 1,
+        day: 0,
+      },
+    ]);
+    // The village layout was rearranged: the cranny now sits on site 30
+    database.exec({
+      sql: 'UPDATE build_order_log SET building_field_id = 30;',
+    });
+
+    const { rows } = getVillageBuildOrderComparison(
+      database,
+      createControllerArgs({ path: { villageId } }),
+    ) as { rows: { actual: unknown }[] };
+
+    expect(rows[0].actual).not.toBeNull();
+  });
 });
