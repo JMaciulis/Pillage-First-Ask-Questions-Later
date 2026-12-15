@@ -120,7 +120,9 @@ export const SimComparison = () => {
                   <td className="pr-2 whitespace-nowrap">
                     {row.type === 'upgrade'
                       ? `${row.name ?? row.pf} → ${row.level}`
-                      : row.type}
+                      : row.type === 'quest'
+                        ? `${t('Quest reward')}: ${row.name}`
+                        : row.type}
                   </td>
                   <td className="pr-2 whitespace-nowrap">
                     {sim ? formatDay(sim.day) : '–'} /{' '}
@@ -135,7 +137,9 @@ export const SimComparison = () => {
                   </td>
                   <td className="pr-2 whitespace-nowrap">
                     {sim?.buildMinutes ?? '–'} /{' '}
-                    {actual ? Math.round(actual.buildMinutes) : '–'}
+                    {actual?.buildMinutes != null
+                      ? Math.round(actual.buildMinutes)
+                      : '–'}
                   </td>
                   <td className="whitespace-nowrap">
                     {sim || actual

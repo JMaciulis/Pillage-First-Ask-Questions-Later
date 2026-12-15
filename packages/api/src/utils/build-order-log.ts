@@ -1,5 +1,8 @@
 import { z } from 'zod';
+import { PLAYER_ID } from '@pillage-first/game-assets/player';
+import { questIdSchema } from '@pillage-first/types/models/quest';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
+import { collectQuestReward } from './quest-collection';
 import { calculateResourceSiteResourcesAt } from './resource-site';
 import { getVillageTileId } from './village';
 
@@ -32,6 +35,28 @@ export const ensureBuildOrderTables = (database: DbFacade): void => {
         clay_production REAL NOT NULL,
         iron_production REAL NOT NULL,
         wheat_production REAL NOT NULL
+      );
+    `,
+  });
+
+  // Quest reward claims from the build order (travisim-build-order/2)
+  database.exec({
+    sql: `
+      CREATE TABLE IF NOT EXISTS build_order_quests (
+        id INTEGER PRIMARY KEY,
+        village_id INTEGER NOT NULL,
+        order_index INTEGER NOT NULL,
+        quest_id TEXT NOT NULL,
+        after_started INTEGER NOT NULL,
+        claimed_at INTEGER,
+        wood INTEGER,
+        clay INTEGER,
+        iron INTEGER,
+        wheat INTEGER,
+        wood_production REAL,
+        clay_production REAL,
+        iron_production REAL,
+        wheat_production REAL
       );
     `,
   });
@@ -69,6 +94,10 @@ export const saveBuildOrderImport = (
   });
   database.exec({
     sql: 'DELETE FROM build_order_log WHERE village_id = $village_id;',
+    bind: { $village_id: villageId },
+  });
+  database.exec({
+    sql: 'DELETE FROM build_order_quests WHERE village_id = $village_id;',
     bind: { $village_id: villageId },
   });
   database.exec({
@@ -181,6 +210,113 @@ export const logBuildOrderStart = (
   });
 };
 
+// A quest claim waits until every upgrade before it in the build order has
+// started (`after_started`), like the sim claims it between those orders.
+export const addBuildOrderQuest = (
+  database: DbFacade,
+  args: {
+    villageId: number;
+    orderIndex: number;
+    questId: string;
+    afterStarted: number;
+  },
+): void => {
+  database.exec({
+    sql: `
+      INSERT INTO build_order_quests (village_id, order_index, quest_id, after_started)
+      VALUES ($village_id, $order_index, $quest_id, $after_started);
+    `,
+    bind: {
+      $village_id: args.villageId,
+      $order_index: args.orderIndex,
+      $quest_id: args.questId,
+      $after_started: args.afterStarted,
+    },
+  });
+};
+
+const tableExists = (database: DbFacade, name: string): boolean =>
+  database.selectValue({
+    sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name;",
+    bind: { $name: name },
+    schema: z.number(),
+  }) === 1;
+
+// Claim the build order's quest rewards that are due: in order, each once the
+// upgrades before it have started and PF has the quest completed. Called after
+// an upgrade is paid and when a build finishes, like the sim checks.
+export const claimDueBuildOrderQuests = (
+  database: DbFacade,
+  villageId: number,
+  timestamp: number,
+): void => {
+  if (!tableExists(database, 'build_order_quests')) {
+    return;
+  }
+
+  const startedCount = database.selectValue({
+    sql: 'SELECT COUNT(*) FROM build_order_log WHERE village_id = $village_id;',
+    bind: { $village_id: villageId },
+    schema: z.number(),
+  })!;
+
+  const due = database.selectObjects({
+    sql: `
+      SELECT id, quest_id AS questId
+      FROM build_order_quests
+      WHERE village_id = $village_id
+        AND claimed_at IS NULL
+        AND after_started <= $started
+      ORDER BY order_index;
+    `,
+    bind: { $village_id: villageId, $started: startedCount },
+    schema: z.strictObject({ id: z.number(), questId: z.string() }),
+  });
+
+  for (const { id, questId } of due) {
+    const snapshot = takeResourceSnapshot(database, villageId, timestamp);
+    const parsedQuestId = questIdSchema.safeParse(questId);
+    if (
+      !parsedQuestId.success ||
+      !collectQuestReward(
+        database,
+        PLAYER_ID,
+        villageId,
+        parsedQuestId.data,
+        timestamp,
+      )
+    ) {
+      // Not completed in PF yet: keep the order, try again later
+      return;
+    }
+
+    const [wood, clay, iron, wheat] = snapshot.resources;
+    const [woodP, clayP, ironP, wheatP] = snapshot.production;
+    database.exec({
+      sql: `
+        UPDATE build_order_quests
+        SET claimed_at = $claimed_at,
+          wood = $wood, clay = $clay, iron = $iron, wheat = $wheat,
+          wood_production = $wood_p, clay_production = $clay_p,
+          iron_production = $iron_p, wheat_production = $wheat_p
+        WHERE id = $id;
+      `,
+      bind: {
+        $id: id,
+        $claimed_at: timestamp,
+        $wood: Math.floor(wood),
+        $clay: Math.floor(clay),
+        $iron: Math.floor(iron),
+        $wheat: Math.floor(wheat),
+        $wood_p: woodP,
+        $clay_p: clayP,
+        $iron_p: ironP,
+        $wheat_p: wheatP,
+      },
+    });
+  }
+};
+
 const logRowSchema = z.strictObject({
   building_id: z.string().nullable(),
   building_field_id: z.number(),
@@ -217,7 +353,7 @@ export const buildOrderComparisonRowSchema = z.strictObject({
   actual: z
     .strictObject({
       day: z.number(),
-      buildMinutes: z.number(),
+      buildMinutes: z.number().nullable(),
       production: z.array(z.number()),
       resources: z.array(z.number()),
     })
@@ -238,6 +374,7 @@ const importedOrderSchema = z.looseObject({
   pf: z.string().optional(),
   level: z.number().optional(),
   nth: z.number().optional(),
+  quest: z.string().optional(),
   day: z.number().optional(),
   buildMinutes: z.number().optional(),
   fieldId: z.number().nullable().optional(),
@@ -310,6 +447,31 @@ export const getBuildOrderComparison = (
   const takeBuildingLog = (pf: string, level: number) =>
     logsByBuildingAndLevel.get(`${pf}:${level}`)?.shift();
 
+  const questRows = tableExists(database, 'build_order_quests')
+    ? database.selectObjects({
+        sql: `
+          SELECT order_index, claimed_at, wood, clay, iron, wheat,
+            wood_production, clay_production, iron_production, wheat_production
+          FROM build_order_quests
+          WHERE village_id = $village_id AND claimed_at IS NOT NULL;
+        `,
+        bind: { $village_id: villageId },
+        schema: z.strictObject({
+          order_index: z.number(),
+          claimed_at: z.number(),
+          wood: z.number(),
+          clay: z.number(),
+          iron: z.number(),
+          wheat: z.number(),
+          wood_production: z.number(),
+          clay_production: z.number(),
+          iron_production: z.number(),
+          wheat_production: z.number(),
+        }),
+      })
+    : [];
+  const questByIndex = new Map(questRows.map((row) => [row.order_index, row]));
+
   const rows = orders.map((order, index) => {
     const sim =
       order.day === undefined
@@ -324,6 +486,31 @@ export const getBuildOrderComparison = (
               ? RESOURCE_KEYS.map((r) => order.sim?.res?.[r] ?? 0)
               : null,
           };
+
+    const quest = questByIndex.get(index);
+    if (order.type === 'quest') {
+      return {
+        index,
+        type: order.type,
+        name: typeof order.quest === 'string' ? order.quest : null,
+        pf: null,
+        level: null,
+        sim,
+        actual: quest
+          ? {
+              day: (quest.claimed_at - imported.importedAt) / DAY_MS,
+              buildMinutes: null,
+              production: [
+                quest.wood_production,
+                quest.clay_production,
+                quest.iron_production,
+                quest.wheat_production,
+              ],
+              resources: [quest.wood, quest.clay, quest.iron, quest.wheat],
+            }
+          : null,
+      };
+    }
 
     const isBuilding =
       order.nth === undefined &&

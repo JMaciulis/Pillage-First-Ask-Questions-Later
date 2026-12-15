@@ -30,6 +30,7 @@ const runImport = (database: DbFacade, orders: unknown[]) =>
     createControllerArgs({ path: { villageId }, body: { orders } }),
   ) as {
     scheduled: number;
+    quests: number;
     skipped: { index: number; kind: string; reason: string }[];
     stoppedAt: { index: number; reason: string } | null;
   };
@@ -248,5 +249,63 @@ describe('build order import (local testing)', () => {
     ) as { rows: { actual: unknown }[] };
 
     expect(rows[0].actual).not.toBeNull();
+  });
+
+  test('replays quest reward claims at their place in the order', async () => {
+    using database = await prepareTestDatabase();
+    const wood1 = fieldLevel(database, 'WOODCUTTER', 1);
+
+    const result = runImport(database, [
+      { type: 'quest', quest: 'oneOf-MAIN_BUILDING-1', day: 0 },
+      {
+        type: 'upgrade',
+        name: 'wood_1',
+        pf: 'WOODCUTTER',
+        nth: 1,
+        level: wood1.level + 1,
+        day: 0,
+      },
+      // Completes only when the woodcutter is done: still waiting
+      { type: 'quest', quest: 'oneOf-WOODCUTTER-1', day: 0.01 },
+    ]);
+    expect(result.quests).toBe(2);
+
+    const collected = database.selectObjects({
+      sql: `
+        SELECT quest_id AS questId FROM quests
+        WHERE collected_at IS NOT NULL ORDER BY quest_id;
+      `,
+      schema: z.strictObject({ questId: z.string() }),
+    });
+    expect(collected).toStrictEqual([{ questId: 'oneOf-MAIN_BUILDING-1' }]);
+
+    const { rows } = getVillageBuildOrderComparison(
+      database,
+      createControllerArgs({ path: { villageId } }),
+    ) as {
+      rows: { type: string; name: string | null; actual: unknown }[];
+    };
+    expect(rows.map(({ type, name }) => [type, name])).toStrictEqual([
+      ['quest', 'oneOf-MAIN_BUILDING-1'],
+      ['upgrade', 'wood_1'],
+      ['quest', 'oneOf-WOODCUTTER-1'],
+    ]);
+    expect(rows[0].actual).not.toBeNull();
+    expect(rows[2].actual).toBeNull();
+  });
+
+  test('keeps hero production for files with a hero', async () => {
+    using database = await prepareTestDatabase();
+
+    importVillageBuildOrder(
+      database,
+      createControllerArgs({
+        path: { villageId },
+        body: { orders: [], hero: true },
+      }),
+    );
+
+    const settings = getDeveloperSettings(database, createControllerArgs({}));
+    expect(settings.isHeroProductionDisabled).toBe(false);
   });
 });

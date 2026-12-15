@@ -7,6 +7,7 @@ import { useCurrentVillage } from 'app/(game)/(village-slug)/hooks/current-villa
 import { useHero } from 'app/(game)/(village-slug)/hooks/use-hero';
 import { VillageSlugContext } from 'app/(game)/(village-slug)/providers/village-slug-context';
 import {
+  collectableQuestCountCacheKey,
   culturePointsCacheKey,
   currentVillageCacheKey,
   developerSettingsCacheKey,
@@ -16,6 +17,7 @@ import {
   heroInventoryCacheKey,
   heroLoadoutCacheKey,
   loyaltyCacheKey,
+  questsCacheKey,
   scheduledBuildingUpgradesCacheKey,
   serverCacheKey,
   villageCelebrationCacheKey,
@@ -44,9 +46,13 @@ type SpawnHeroItemArgs = {
 type AdjustLoyaltyArgs = { amount: number };
 
 // Local testing (fork): TraviSim build order import
-type ImportBuildOrderArgs = { orders: Record<string, unknown>[] };
+type ImportBuildOrderArgs = {
+  orders: Record<string, unknown>[];
+  hero?: boolean;
+};
 export type ImportBuildOrderResult = {
   scheduled: number;
+  quests: number;
   skipped: {
     index: number;
     kind: 'already-built' | 'unsupported';
@@ -225,13 +231,13 @@ export const useDeveloperActions = () => {
     Error,
     ImportBuildOrderArgs
   >({
-    mutationFn: async ({ orders }) => {
+    mutationFn: async ({ orders, hero }) => {
       const { data } = await apiClient.post(
         '/developer/villages/:villageId/build-order',
         {
           path: { villageId: currentVillage.id },
           // The file's contents are checked by the API's schema
-          body: { orders } as never,
+          body: { orders, hero } as never,
         },
       );
 
@@ -246,6 +252,8 @@ export const useDeveloperActions = () => {
         [effectsCacheKey],
         [culturePointsCacheKey],
         [serverCacheKey],
+        [questsCacheKey],
+        [collectableQuestCountCacheKey],
       ]);
     },
   });

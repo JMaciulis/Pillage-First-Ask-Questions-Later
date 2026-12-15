@@ -26,7 +26,11 @@ import {
   areWorkerNotificationsEnabled,
   postWorkerMessage,
 } from '../worker/notification-port';
-import { logBuildOrderStart, takeResourceSnapshot } from './build-order-log';
+import {
+  claimDueBuildOrderQuests,
+  logBuildOrderStart,
+  takeResourceSnapshot,
+} from './build-order-log';
 import {
   assertBuildingConstructionRequirementsAreMet,
   assessBuildingConstructionRequirements,
@@ -496,6 +500,8 @@ export const promoteNextScheduledBuildingUpgrade = (
           startedAt,
           snapshot,
         });
+        // Quest rewards the sim claimed right after paying this upgrade
+        claimDueBuildOrderQuests(database, villageId, startedAt);
       }
       return;
     } catch (error) {
