@@ -13,8 +13,11 @@ import {
   createBuildingPlaceholder,
   removeBuildingPlaceholder,
 } from '../../utils/buildings';
+import { createEvents } from '../../utils/create-event';
 import {
   insertScheduledBuildingUpgrade,
+  isWaitingBuildingQueueEnabled,
+  promoteNextScheduledBuildingUpgrade,
   removeScheduledBuildingUpgradeChain,
   selectScheduledBuildingUpgrades,
 } from '../../utils/scheduled-building-upgrades';
@@ -68,7 +71,11 @@ export const scheduleBuildingUpgrade = createController(
       schema: coercedBooleanSchema,
     })!;
 
-    if (!hasActiveRelevantConstruction) {
+    // Local testing (fork): the waiting queue has no size limit, and entries
+    // can be queued while nothing is being built.
+    const isWaitingQueue = isWaitingBuildingQueueEnabled(db);
+
+    if (!hasActiveRelevantConstruction && !isWaitingQueue) {
       throw new Error(
         'Cannot schedule building upgrade without active construction',
       );
@@ -80,7 +87,7 @@ export const scheduleBuildingUpgrade = createController(
       schema: numberSchema,
     })!;
 
-    if (activeAndScheduledCount >= 5) {
+    if (activeAndScheduledCount >= 5 && !isWaitingQueue) {
       throw new BuildingConstructionQueueFullError();
     }
 
@@ -146,6 +153,16 @@ export const scheduleBuildingUpgrade = createController(
 
     if (isNewBuilding) {
       createBuildingPlaceholder(db, villageId, buildingFieldId, buildingId);
+    }
+
+    if (isWaitingQueue && !hasActiveRelevantConstruction) {
+      promoteNextScheduledBuildingUpgrade(
+        createEvents,
+        db,
+        villageId,
+        Date.now(),
+        buildingFieldId,
+      );
     }
   });
 });
@@ -237,6 +254,29 @@ export const cancelScheduledBuildingUpgrade = createController(
         cancelled.buildingFieldId,
         cancelled.buildingId,
       );
+    }
+
+    // Local testing (fork): if the cancelled entry was waiting for resources,
+    // the next entry must not stay stuck behind it.
+    if (isWaitingBuildingQueueEnabled(db)) {
+      const hasActiveRelevantConstruction = db.selectValue({
+        sql: selectRelevantActiveBuildingConstructionExistsQuery,
+        bind: {
+          $village_id: villageId,
+          $building_field_id: cancelled.buildingFieldId,
+        },
+        schema: coercedBooleanSchema,
+      })!;
+
+      if (!hasActiveRelevantConstruction) {
+        promoteNextScheduledBuildingUpgrade(
+          createEvents,
+          db,
+          villageId,
+          Date.now(),
+          cancelled.buildingFieldId,
+        );
+      }
     }
   });
 });

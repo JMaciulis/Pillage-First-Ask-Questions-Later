@@ -123,6 +123,113 @@ export const removeScheduledBuildingUpgradeChain = (
   });
 };
 
+export const isWaitingBuildingQueueEnabled = (database: DbFacade): boolean =>
+  database.selectValue({
+    sql: 'SELECT is_waiting_building_queue_enabled FROM developer_settings LIMIT 1;',
+    schema: numberSchema,
+  }) === 1;
+
+// Local testing (fork): milliseconds until the village can afford the upgrade,
+// or null if it never can (storage too small or no production of a resource).
+export const getMsUntilScheduledUpgradeIsAffordable = (
+  database: DbFacade,
+  scheduledUpgrade: ScheduledBuildingUpgradeRow,
+  timestamp: number,
+): number | null => {
+  const cost = getBuildingLevelChangeCost(database, {
+    buildingId: scheduledUpgrade.buildingId,
+    previousLevel: scheduledUpgrade.level - 1,
+    level: scheduledUpgrade.level,
+  });
+
+  const {
+    currentWood,
+    currentClay,
+    currentIron,
+    currentWheat,
+    hourlyProduction,
+    warehouseCapacity,
+    granaryCapacity,
+  } = calculateResourceSiteResourcesAt(
+    database,
+    getVillageTileId(database, scheduledUpgrade.villageId),
+    timestamp,
+  );
+
+  const current = [currentWood, currentClay, currentIron, currentWheat];
+  const production = [
+    hourlyProduction.wood,
+    hourlyProduction.clay,
+    hourlyProduction.iron,
+    hourlyProduction.wheat,
+  ];
+  const capacity = [
+    warehouseCapacity,
+    warehouseCapacity,
+    warehouseCapacity,
+    granaryCapacity,
+  ];
+
+  let waitMs = 0;
+
+  for (let i = 0; i < 4; i += 1) {
+    const missing = cost[i] - current[i];
+
+    if (missing <= 0) {
+      continue;
+    }
+
+    if (cost[i] > capacity[i] || production[i] <= 0) {
+      return null;
+    }
+
+    // +1 unit because production is credited in whole units
+    waitMs = Math.max(
+      waitMs,
+      Math.ceil(((missing + 1) / production[i]) * 3_600_000),
+    );
+  }
+
+  return Math.max(1000, waitMs);
+};
+
+const deleteWaitEventsForScheduledUpgrade = (
+  database: DbFacade,
+  scheduledUpgrade: ScheduledBuildingUpgradeRow,
+): void => {
+  database.exec({
+    sql: `
+      DELETE FROM events
+      WHERE type = 'scheduledBuildingUpgradeWait'
+        AND village_id = $village_id
+        AND CAST(JSON_EXTRACT(meta, '$.scheduledUpgradeId') AS INTEGER) = $id;
+    `,
+    bind: {
+      $village_id: scheduledUpgrade.villageId,
+      $id: scheduledUpgrade.id,
+    },
+  });
+};
+
+const scheduleWaitForScheduledUpgrade = (
+  createEvents: CreateEvents,
+  database: DbFacade,
+  scheduledUpgrade: ScheduledBuildingUpgradeRow,
+  timestamp: number,
+  waitMs: number,
+): void => {
+  deleteWaitEventsForScheduledUpgrade(database, scheduledUpgrade);
+
+  createEvents<'scheduledBuildingUpgradeWait'>(database, {
+    type: 'scheduledBuildingUpgradeWait',
+    villageId: scheduledUpgrade.villageId,
+    buildingFieldId: scheduledUpgrade.buildingFieldId,
+    scheduledUpgradeId: scheduledUpgrade.id,
+    startsAt: timestamp,
+    duration: waitMs,
+  });
+};
+
 const getScheduledConstructionCancellationReason = (
   error: unknown,
 ): ScheduledBuildingConstructionCancellationReason | undefined => {
@@ -370,6 +477,7 @@ export const promoteNextScheduledBuildingUpgrade = (
         sql: deleteScheduledBuildingUpgradeByIdQuery,
         bind: { $id: scheduledUpgrade.id },
       });
+      deleteWaitEventsForScheduledUpgrade(database, scheduledUpgrade);
       return;
     } catch (error) {
       if (error instanceof BuildingConstructionQueueFullError) {
@@ -383,6 +491,30 @@ export const promoteNextScheduledBuildingUpgrade = (
         // Event creation can fail after charging resources. Let the caller's
         // transaction roll back the charge and leave the queue available to retry.
         throw error;
+      }
+
+      // Local testing (fork): instead of cancelling, wait until affordable.
+      if (
+        cancellationReason === 'missing-resources' &&
+        isWaitingBuildingQueueEnabled(database)
+      ) {
+        const timestamp = startsAt ?? Date.now();
+        const waitMs = getMsUntilScheduledUpgradeIsAffordable(
+          database,
+          scheduledUpgrade,
+          timestamp,
+        );
+
+        if (waitMs !== null) {
+          scheduleWaitForScheduledUpgrade(
+            createEvents,
+            database,
+            scheduledUpgrade,
+            timestamp,
+            waitMs,
+          );
+          return;
+        }
       }
 
       removeScheduledBuildingUpgradeChain(database, {

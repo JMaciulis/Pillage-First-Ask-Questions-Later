@@ -2,6 +2,7 @@ import { type PropsWithChildren, useCallback, useMemo } from 'react';
 import type { BuildingField } from '@pillage-first/types/models/building-field';
 import type { BuildingEvent } from '@pillage-first/types/models/game-event';
 import { partition } from '@pillage-first/utils/array';
+import { useDeveloperSettings } from 'app/(game)/(village-slug)/hooks/use-developer-settings';
 import { useEventsByType } from 'app/(game)/(village-slug)/hooks/use-events-by-type';
 import { useScheduledBuildingUpgrades } from 'app/(game)/(village-slug)/hooks/use-scheduled-building-upgrades';
 import { useTribe } from 'app/(game)/(village-slug)/hooks/use-tribe';
@@ -14,6 +15,10 @@ export const CurrentVillageBuildingQueueContextProvider = ({
   children,
 }: PropsWithChildren) => {
   const tribe = useTribe();
+  const { developerSettings } = useDeveloperSettings();
+  // Local testing (fork): Romans can be limited to one building slot
+  const hasSeparateQueues =
+    tribe === 'romans' && !developerSettings.isSingleBuildingQueueEnabled;
 
   const { eventsByType: currentVillageBuildingConstructionEvents } =
     useEventsByType('buildingConstruction');
@@ -86,7 +91,7 @@ export const CurrentVillageBuildingQueueContextProvider = ({
 
   const getBuildingEventQueue = useCallback(
     (buildingFieldId: BuildingField['id']): BuildingUpgradeQueueEntry[] => {
-      if (tribe !== 'romans') {
+      if (!hasSeparateQueues) {
         return buildingUpgradeEvents;
       }
 
@@ -94,7 +99,7 @@ export const CurrentVillageBuildingQueueContextProvider = ({
         ? buildingEventQueues.resourceQueue
         : buildingEventQueues.villageQueue;
     },
-    [tribe, buildingUpgradeEvents, buildingEventQueues],
+    [hasSeparateQueues, buildingUpgradeEvents, buildingEventQueues],
   );
 
   const value = useMemo(

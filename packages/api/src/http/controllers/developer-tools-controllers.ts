@@ -41,7 +41,9 @@ export const getDeveloperSettings = createController('/developer-settings', {
         is_instant_hero_revive_enabled,
         is_free_celebrations_enabled,
         is_instant_celebrations_enabled,
-        is_free_hero_revive_enabled
+        is_free_hero_revive_enabled,
+        is_waiting_building_queue_enabled,
+        is_single_building_queue_enabled
       FROM
         developer_settings
     `,

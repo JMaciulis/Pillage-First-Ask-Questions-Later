@@ -278,4 +278,13 @@ export const cachesToClearOnResolve: Handlers = {
       ]),
     ];
   },
+  scheduledBuildingUpgradeWait: ({ affectedVillageIds }) => {
+    return [
+      [currentVillageCacheKey],
+      ...affectedVillageIds.flatMap((villageId) => [
+        [eventsCacheKey, 'buildingLevelChange', villageId],
+        [scheduledBuildingUpgradesCacheKey, villageId],
+      ]),
+    ];
+  },
 };

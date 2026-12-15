@@ -54,6 +54,12 @@ type HuntersLodgeHuntEvent = {
   huntingPartyLevel: number;
 };
 
+// Local testing (fork): a waiting building queue entry re-checks its cost when this resolves
+type ScheduledBuildingUpgradeWaitEvent = {
+  buildingFieldId: BuildingField['id'];
+  scheduledUpgradeId: number;
+};
+
 type GatherersHutGatheringTripEvent = {
   troops: Troop[];
 };
@@ -153,6 +159,7 @@ export const gameEventTypeSchema = z.enum([
   'heroRevival',
   'resourceTransfer',
   'tradeRoute',
+  'scheduledBuildingUpgradeWait',
 ]);
 
 export const troopMovementTypeSchema = gameEventTypeSchema.extract([
@@ -190,6 +197,8 @@ export type GameEventTypeToEventArgsMap<T extends GameEventType> = {
   heroRevival: VillageGameEvent;
   resourceTransfer: BaseMerchantMovementEvent & VillageGameEvent;
   tradeRoute: TradeRouteEvent & VillageGameEvent;
+  scheduledBuildingUpgradeWait: ScheduledBuildingUpgradeWaitEvent &
+    VillageGameEvent;
 }[T];
 
 export type TroopMovementEvent =

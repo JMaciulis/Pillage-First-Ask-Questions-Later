@@ -175,4 +175,10 @@ export const createEventDtoSchema = z.discriminatedUnion('type', [
     ...villageEventSchema,
     tradeRouteId: z.int().positive(),
   }),
+  z.strictObject({
+    type: z.literal('scheduledBuildingUpgradeWait'),
+    ...villageEventSchema,
+    buildingFieldId: z.int().positive(),
+    scheduledUpgradeId: z.int().positive(),
+  }),
 ]);

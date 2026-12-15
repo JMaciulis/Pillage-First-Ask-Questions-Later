@@ -4,6 +4,7 @@ import type { BuildingField } from '@pillage-first/types/models/building-field';
 import { useBuildingVirtualLevel } from 'app/(game)/(village-slug)/(village)/hooks/use-building-virtual-level';
 import { useCurrentVillage } from 'app/(game)/(village-slug)/hooks/current-village/use-current-village';
 import { useCreateEvent } from 'app/(game)/(village-slug)/hooks/use-create-event';
+import { useDeveloperSettings } from 'app/(game)/(village-slug)/hooks/use-developer-settings';
 import { useScheduledBuildingUpgrades } from 'app/(game)/(village-slug)/hooks/use-scheduled-building-upgrades';
 import { CurrentVillageBuildingQueueContext } from 'app/(game)/(village-slug)/providers/current-village-building-queue-context';
 import { currentVillageCacheKey } from 'app/(game)/constants/query-keys';
@@ -30,7 +31,12 @@ export const useBuildingActions = (
   const currentVillageBuildingEventsQueue =
     getBuildingEventQueue(buildingFieldId);
 
+  const { developerSettings } = useDeveloperSettings();
+
+  // Local testing (fork): with the waiting queue, every upgrade goes through
+  // the queue, which starts it right away when the slot is free and affordable.
   const hasCurrentVillageBuildingEvents =
+    developerSettings.isWaitingBuildingQueueEnabled ||
     currentVillageBuildingEventsQueue.length > 0;
 
   const constructBuilding = useCallback(() => {

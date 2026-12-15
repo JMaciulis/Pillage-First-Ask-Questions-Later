@@ -49,6 +49,8 @@ const AMOUNTS: (100 | 1000 | 10_000)[] = [100, 1000, 10_000];
 const STANDALONE_SETTINGS = [
   'isInstantUnitTravelEnabled',
   'isFreeHuntingPartiesEnabled',
+  'isWaitingBuildingQueueEnabled',
+  'isSingleBuildingQueueEnabled',
 ] as const;
 
 export const DeveloperToolsConsole = ({
@@ -172,6 +174,8 @@ export const DeveloperToolsConsole = ({
   const SETTING_LABELS = {
     isInstantUnitTravelEnabled: t('Instant troop movement'),
     isFreeHuntingPartiesEnabled: t('Free hunting parties'),
+    isWaitingBuildingQueueEnabled: t('Waiting building queue'),
+    isSingleBuildingQueueEnabled: t('One building slot for Romans'),
   } as const;
 
   const SETTING_DESCRIPTIONS = {
@@ -180,6 +184,12 @@ export const DeveloperToolsConsole = ({
     ),
     isFreeHuntingPartiesEnabled: t(
       'Hunting parties do not cost any resources.',
+    ),
+    isWaitingBuildingQueueEnabled: t(
+      'The building queue has no size limit. Each entry waits until it is affordable, then starts and pays its cost.',
+    ),
+    isSingleBuildingQueueEnabled: t(
+      'Romans build one thing at a time, like the other tribes.',
     ),
   } as const;
 

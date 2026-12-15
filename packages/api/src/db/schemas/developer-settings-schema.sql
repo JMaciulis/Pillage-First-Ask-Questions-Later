@@ -17,5 +17,10 @@ CREATE TABLE developer_settings
   is_free_unit_research_enabled INTEGER NOT NULL CHECK (is_free_unit_research_enabled IN (0, 1)),
   is_free_hunting_parties_enabled INTEGER NOT NULL CHECK (is_free_hunting_parties_enabled IN (0, 1)),
   is_instant_hero_revive_enabled INTEGER NOT NULL CHECK (is_instant_hero_revive_enabled IN (0, 1)),
-  is_free_hero_revive_enabled INTEGER NOT NULL CHECK (is_free_hero_revive_enabled IN (0, 1))
+  is_free_hero_revive_enabled INTEGER NOT NULL CHECK (is_free_hero_revive_enabled IN (0, 1)),
+
+  -- Local testing (fork): unlimited building queue whose entries wait for resources
+  is_waiting_building_queue_enabled INTEGER NOT NULL DEFAULT 0 CHECK (is_waiting_building_queue_enabled IN (0, 1)),
+  -- Local testing (fork): Romans get a single building slot like other tribes
+  is_single_building_queue_enabled INTEGER NOT NULL DEFAULT 0 CHECK (is_single_building_queue_enabled IN (0, 1))
 ) STRICT;

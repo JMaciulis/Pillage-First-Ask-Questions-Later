@@ -117,14 +117,17 @@ export const useBuildingConstructionStatus = (
     getBuildingEventQueue,
     downgradedBuildingByFieldId,
   } = use(CurrentVillageBuildingQueueContext);
-  const isScheduling = getBuildingEventQueue(buildingFieldId).length > 0;
-
-  const { nextLevelResourceCost } = getBuildingDataForLevel(buildingId, level);
-
   const {
     isFreeBuildingConstructionEnabled,
     isInstantBuildingConstructionEnabled,
+    isWaitingBuildingQueueEnabled,
   } = developerSettings;
+  // Local testing (fork): with the waiting queue, every upgrade is scheduled
+  const isScheduling =
+    isWaitingBuildingQueueEnabled ||
+    getBuildingEventQueue(buildingFieldId).length > 0;
+
+  const { nextLevelResourceCost } = getBuildingDataForLevel(buildingId, level);
 
   const hasEnoughResources = useHasEnoughResources(nextLevelResourceCost);
   const hasEnoughWarehouseCapacity = getHasEnoughWarehouseCapacity(
@@ -136,7 +139,7 @@ export const useBuildingConstructionStatus = (
     nextLevelResourceCost[3],
   );
   const hasAvailableBuildingQueueSlot =
-    buildingUpgradeEvents.length < 5 &&
+    (isWaitingBuildingQueueEnabled || buildingUpgradeEvents.length < 5) &&
     !downgradedBuildingByFieldId.has(buildingFieldId);
 
   const resourceChecks = getScheduledBuildingConstructionResourceChecks({
@@ -161,7 +164,9 @@ export const useBuildingConstructionErrorBag = (
 ): UseBuildingRequirementsReturn => {
   const { developerSettings } = useDeveloperSettings();
   const { getBuildingEventQueue } = use(CurrentVillageBuildingQueueContext);
-  const isScheduling = getBuildingEventQueue(buildingFieldId).length > 0;
+  const isScheduling =
+    developerSettings.isWaitingBuildingQueueEnabled ||
+    getBuildingEventQueue(buildingFieldId).length > 0;
   const { nextLevelResourceCost } = getBuildingDataForLevel(buildingId, level);
 
   const { errorBag: hasEnoughResourcesErrorBag, hasEnoughResources } =
