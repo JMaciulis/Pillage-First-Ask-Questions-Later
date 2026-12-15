@@ -15,6 +15,8 @@ export const developerSettingsSchema = z.strictObject({
   isFreeCelebrationsEnabled: z.boolean(),
   isInstantCelebrationsEnabled: z.boolean(),
   isFreeHeroReviveEnabled: z.boolean(),
+  isWaitingBuildingQueueEnabled: z.boolean(),
+  isSingleBuildingQueueEnabled: z.boolean(),
 });
 
 export type DeveloperSettings = z.infer<typeof developerSettingsSchema>;

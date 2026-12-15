@@ -88,6 +88,7 @@ export const selectRelevantActiveBuildingConstructionExistsQuery = `
       )
       AND (
         ti.tribe <> 'romans'
+        OR (SELECT is_single_building_queue_enabled FROM developer_settings LIMIT 1) = 1
         OR (
           CAST(JSON_EXTRACT(e.meta, '$.buildingFieldId') AS INTEGER) <= 18
           AND $building_field_id <= 18

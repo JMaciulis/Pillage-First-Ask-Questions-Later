@@ -6,6 +6,7 @@ import { IoIosArrowRoundForward } from 'react-icons/io';
 import { LuConstruction } from 'react-icons/lu';
 import { Countdown } from 'app/(game)/(village-slug)/components/countdown';
 import { useCancelConstruction } from 'app/(game)/(village-slug)/hooks/use-cancel-construction';
+import { useDeveloperSettings } from 'app/(game)/(village-slug)/hooks/use-developer-settings';
 import { useScheduledBuildingUpgrades } from 'app/(game)/(village-slug)/hooks/use-scheduled-building-upgrades';
 import { useTribe } from 'app/(game)/(village-slug)/hooks/use-tribe';
 import {
@@ -27,8 +28,16 @@ export const VillageConstructionTable = () => {
   const tribe = useTribe();
   const { buildingUpgradeEvents } = use(CurrentVillageBuildingQueueContext);
 
-  const totalSlotsCount = 5;
-  const availableSlotsCount = tribe === 'romans' ? 2 : 1;
+  const { developerSettings } = useDeveloperSettings();
+  const { isWaitingBuildingQueueEnabled, isSingleBuildingQueueEnabled } =
+    developerSettings;
+
+  // Local testing (fork): the waiting queue has no size limit
+  const totalSlotsCount = isWaitingBuildingQueueEnabled
+    ? Math.max(5, buildingUpgradeEvents.length + 1)
+    : 5;
+  const availableSlotsCount =
+    tribe === 'romans' && !isSingleBuildingQueueEnabled ? 2 : 1;
 
   const slots = useMemo(() => {
     const emptySlotsCount = Math.max(
@@ -49,7 +58,7 @@ export const VillageConstructionTable = () => {
       };
     });
     return [...base, ...empties];
-  }, [buildingUpgradeEvents, availableSlotsCount]);
+  }, [buildingUpgradeEvents, availableSlotsCount, totalSlotsCount]);
 
   const { mutate: cancelConstruction } = useCancelConstruction();
   const { cancelScheduledBuildingUpgrade } = useScheduledBuildingUpgrades();

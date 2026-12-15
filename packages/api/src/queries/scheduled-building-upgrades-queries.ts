@@ -27,6 +27,7 @@ export const selectNextScheduledBuildingUpgradeQuery = `
     AND (
       $building_field_id IS NULL
       OR ti.tribe <> 'romans'
+      OR (SELECT is_single_building_queue_enabled FROM developer_settings LIMIT 1) = 1
       OR (
         sbu.building_field_id <= 18
         AND $building_field_id <= 18

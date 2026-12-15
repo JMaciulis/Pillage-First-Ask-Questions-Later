@@ -8,6 +8,7 @@ import { gatherersHutGatheringTripResolver } from './resolvers/gatherers-hut-gat
 import { heroRevivalResolver } from './resolvers/hero-revival-resolver';
 import { huntersLodgeHuntResolver } from './resolvers/hunters-lodge-hunt-resolver';
 import { resourceTransferResolver } from './resolvers/resource-transfer-resolver';
+import { scheduledBuildingUpgradeWaitResolver } from './resolvers/scheduled-building-upgrade-wait-resolver';
 import { tradeRouteResolver } from './resolvers/trade-route-resolver';
 import { trapperCageProductionResolver } from './resolvers/trapper-cage-production-resolver';
 import { adventureMovementResolver } from './resolvers/troop-movement-adventure-resolver';
@@ -48,6 +49,7 @@ const gameEventResolvers: GameEventResolverMap = {
   gatherersHutGatheringTrip: gatherersHutGatheringTripResolver,
   resourceTransfer: resourceTransferResolver,
   tradeRoute: tradeRouteResolver,
+  scheduledBuildingUpgradeWait: scheduledBuildingUpgradeWaitResolver,
 };
 
 export const getEventResolver = <T extends GameEventType>(
