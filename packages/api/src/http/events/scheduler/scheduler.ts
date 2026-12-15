@@ -1,4 +1,5 @@
 import type { GameEvent } from '@pillage-first/types/models/game-event';
+import { toRealDelay } from '@pillage-first/utils/game-clock';
 import {
   clearKickCallback,
   markNeedsRescan,
@@ -115,7 +116,8 @@ export const scheduleNextEvent = (dataSource: SchedulerDataSource): void => {
       return;
     }
 
-    const delay = Math.max(0, next.resolvesAt - Date.now());
+    // Local testing (fork): the game clock may run faster than real time
+    const delay = toRealDelay(next.resolvesAt - Date.now());
     scheduledTimeout = globalThis.setTimeout(() => {
       // Timeout fired — clear reference first
       scheduledTimeout = null;

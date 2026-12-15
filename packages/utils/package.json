@@ -15,6 +15,9 @@
     "./changelog": {
       "default": "./src/changelog.ts"
     },
+    "./game-clock": {
+      "default": "./src/game-clock.ts"
+    },
     "./math": {
       "default": "./src/math.ts"
     },

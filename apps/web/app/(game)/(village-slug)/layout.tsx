@@ -16,7 +16,7 @@ import { FaDiscord, FaGithub, FaSkull } from 'react-icons/fa6';
 import { GiWheat } from 'react-icons/gi';
 import { GoGraph } from 'react-icons/go';
 import { HiStar } from 'react-icons/hi2';
-import { LuBookMarked, LuScrollText } from 'react-icons/lu';
+import { LuBookMarked, LuClock, LuScrollText } from 'react-icons/lu';
 import { MdFace, MdOutlineHolidayVillage, MdSettings } from 'react-icons/md';
 import { PiListChecks, PiPathBold } from 'react-icons/pi';
 import { RiAuctionLine } from 'react-icons/ri';
@@ -41,6 +41,7 @@ import {
 } from '@pillage-first/game-assets/utils/hero';
 import type { Resource } from '@pillage-first/types/models/resource';
 import { formatNumber } from '@pillage-first/utils/format';
+import { getGameClockState } from '@pillage-first/utils/game-clock';
 import { parseResourcesFromRFC } from '@pillage-first/utils/map';
 import type { Route } from '@react-router/types/app/(game)/(village-slug)/+types/layout';
 import { ConstructionQueue } from 'app/(game)/(village-slug)/components/construction-queue';
@@ -55,11 +56,13 @@ import { useCenterHorizontally } from 'app/(game)/(village-slug)/hooks/dom/use-c
 import { useMediaQuery } from 'app/(game)/(village-slug)/hooks/dom/use-media-query';
 import { useVillageSwitchNavigation } from 'app/(game)/(village-slug)/hooks/routes/use-village-switch-navigation';
 import { useCollectableQuestCount } from 'app/(game)/(village-slug)/hooks/use-collectable-quest-count';
+import { useCountdown } from 'app/(game)/(village-slug)/hooks/use-countdown';
 import { useCulturePointsProgress } from 'app/(game)/(village-slug)/hooks/use-culture-points-progress';
 import { useHero } from 'app/(game)/(village-slug)/hooks/use-hero';
 import { useHeroAdventures } from 'app/(game)/(village-slug)/hooks/use-hero-adventures';
 import { usePlayerVillageListing } from 'app/(game)/(village-slug)/hooks/use-player-village-listing';
 import { usePreferences } from 'app/(game)/(village-slug)/hooks/use-preferences';
+import { useServer } from 'app/(game)/(village-slug)/hooks/use-server';
 import { useUnreadReportCount } from 'app/(game)/(village-slug)/hooks/use-unread-report-count';
 import { CurrentVillageBuildingQueueContextProvider } from 'app/(game)/(village-slug)/providers/current-village-building-queue-provider';
 import { CurrentVillageComputedEffectsContext } from 'app/(game)/(village-slug)/providers/current-village-computed-effects-context';
@@ -210,12 +213,12 @@ const VillageOverviewDesktopItem = () => {
 
 const MobileCulturePointsProgress = () => {
   const { t } = useTranslation();
-  const { progress } = useCulturePointsProgress();
+  const { progress, dailyProduction } = useCulturePointsProgress();
   const percentage = Math.floor(progress);
 
   return (
     <span
-      title={t('Culture points progress')}
+      title={`${t('Culture points progress')} (+${(dailyProduction / 24).toFixed(1)}/h)`}
       className="inline-flex items-center justify-between gap-0.5 bg-background dark:bg-muted px-0.5 absolute bottom-0 left-8 h-4 min-w-9 rounded-full border border-[#f1f1f1] dark:border-border shadow-md"
     >
       <span
@@ -239,9 +242,43 @@ const MobileCulturePointsProgress = () => {
   );
 };
 
+// Local testing (fork): game time since the world was created, and the game
+// clock speed when it is not 1x
+const DesktopElapsedTime = () => {
+  const { t } = useTranslation();
+  const { server } = useServer();
+  const now = useCountdown();
+  const elapsedSeconds = Math.max(
+    0,
+    Math.floor((now - server.createdAt) / 1000),
+  );
+  const days = Math.floor(elapsedSeconds / 86_400);
+  const hours = Math.floor((elapsedSeconds % 86_400) / 3600);
+  const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+  const seconds = elapsedSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const { rate } = getGameClockState();
+
+  return (
+    <span
+      title={t('Game time since the world was created ({{days}} days)', {
+        days: (elapsedSeconds / 86_400).toFixed(2),
+      })}
+      className="inline-flex items-center justify-center gap-1 rounded-sm border border-[#f1f1f1] dark:border-border p-1 my-1 text-sm tabular-nums whitespace-nowrap"
+    >
+      <LuClock className="size-4 shrink-0 text-muted-foreground" />
+      {days}d {pad(hours)}:{pad(minutes)}:{pad(seconds)}
+      {rate !== 1 && (
+        <span className="text-xs text-muted-foreground">{rate}x</span>
+      )}
+    </span>
+  );
+};
+
 const DesktopCulturePointsProgress = () => {
   const { t } = useTranslation();
-  const { progress } = useCulturePointsProgress();
+  const { progress, availableCulturePoints, nextRequirement, dailyProduction } =
+    useCulturePointsProgress();
 
   return (
     <span
@@ -255,6 +292,16 @@ const DesktopCulturePointsProgress = () => {
       />
       <span className="text-foreground text-sm tabular-nums">
         {Math.floor(progress)}%
+      </span>
+      {/* Local testing (fork): CP stock and production per hour */}
+      <span
+        className="text-muted-foreground text-xs tabular-nums whitespace-nowrap"
+        title={t(
+          'Culture points: current / needed for the next village, production per hour',
+        )}
+      >
+        {formatNumber(Math.floor(availableCulturePoints))}/
+        {formatNumber(nextRequirement)} · +{(dailyProduction / 24).toFixed(1)}/h
       </span>
     </span>
   );
@@ -792,6 +839,9 @@ const TopNavigation = ({ onDeveloperToolsToggle }: TopNavigationProps) => {
               </ul>
             </nav>
             <div className="flex flex-1 justify-end gap-2">
+              <Suspense fallback={null}>
+                <DesktopElapsedTime />
+              </Suspense>
               <DesktopPopulation />
               <Suspense fallback={null}>
                 <DesktopCulturePointsProgress />

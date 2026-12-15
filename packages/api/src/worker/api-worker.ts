@@ -6,6 +6,7 @@ import type {
 } from '@pillage-first/types/api-events';
 import { serializeError } from '@pillage-first/utils/errors';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
+import { installGameClock } from '@pillage-first/utils/game-clock';
 import {
   cancelScheduling,
   initScheduler,
@@ -21,6 +22,8 @@ import {
 } from './notification-port';
 
 let dbFacade: DbFacade | null = null;
+let schedulerDataSource: ReturnType<typeof createSchedulerDataSource> | null =
+  null;
 
 const getInitializedDatabase = (): DbFacade => {
   if (dbFacade === null) {
@@ -45,11 +48,17 @@ globalThis.addEventListener('message', async (event: MessageEvent) => {
 
         setNotificationPort(port);
 
-        const { serverSlug } = data;
+        const { serverSlug, gameClock } = data;
+
+        // Local testing (fork): use the same game clock as the UI
+        if (gameClock) {
+          installGameClock(gameClock);
+        }
 
         dbFacade = await openWorkerDatabase(serverSlug);
 
         const dataSource = createSchedulerDataSource(dbFacade);
+        schedulerDataSource = dataSource;
 
         initScheduler(dataSource);
         scheduleNextEvent(dataSource);
@@ -71,6 +80,14 @@ globalThis.addEventListener('message', async (event: MessageEvent) => {
         );
         break;
       }
+    }
+    // Local testing (fork): the UI changed the game clock speed or skipped time
+    case 'WORKER_SET_GAME_CLOCK': {
+      installGameClock(data.gameClock);
+      if (schedulerDataSource) {
+        scheduleNextEvent(schedulerDataSource);
+      }
+      break;
     }
     case 'WORKER_START_NOTIFICATION_POSTING': {
       setShouldPostNotifications(true);

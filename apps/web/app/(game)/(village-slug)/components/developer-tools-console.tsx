@@ -1,15 +1,18 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { items } from '@pillage-first/game-assets/items';
 import { calculateHeroLevel } from '@pillage-first/game-assets/utils/hero';
 import type { DeveloperSettings } from '@pillage-first/types/models/developer-settings';
 import type { Resource } from '@pillage-first/types/models/resource';
+import { getGameClockState } from '@pillage-first/utils/game-clock';
 import {
   Section,
   SectionContent,
 } from 'app/(game)/(village-slug)/components/building-layout';
 import { ErrorBag } from 'app/(game)/(village-slug)/components/error-bag';
 import { useCurrentVillage } from 'app/(game)/(village-slug)/hooks/current-village/use-current-village';
+import { useCountdown } from 'app/(game)/(village-slug)/hooks/use-countdown';
 import {
   type ImportBuildOrderResult,
   useDeveloperActions,
@@ -17,6 +20,11 @@ import {
 import { useDeveloperSettings } from 'app/(game)/(village-slug)/hooks/use-developer-settings';
 import { useHero } from 'app/(game)/(village-slug)/hooks/use-hero';
 import { useHeroAdventures } from 'app/(game)/(village-slug)/hooks/use-hero-adventures';
+import { useServer } from 'app/(game)/(village-slug)/hooks/use-server';
+import {
+  setWorldGameClockRate,
+  skipWorldGameTime,
+} from 'app/(game)/providers/utils/api-worker-manager';
 import { Icon } from 'app/components/icon';
 import { Text } from 'app/components/text';
 import { Button } from 'app/components/ui/button';
@@ -48,6 +56,73 @@ type DevToolsConsoleProps = {
 
 const RESOURCES: Resource[] = ['wood', 'clay', 'iron', 'wheat'];
 const AMOUNTS: (100 | 1000 | 10_000)[] = [100, 1000, 10_000];
+
+// Local testing (fork): game clock controls
+const CLOCK_RATES = [1, 10, 60, 360, 1440] as const;
+const SKIP_HOURS = [1, 6, 24] as const;
+
+const GameClockControls = () => {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const { serverSlug } = useServer();
+  const now = useCountdown();
+  const [rate, setRate] = useState(() => getGameClockState().rate);
+
+  const refresh = () => queryClient.invalidateQueries();
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Text as="h3">{t('Game clock')}</Text>
+      <span className="text-sm text-muted-foreground">
+        {t(
+          'Speed up game time or jump ahead, for local testing. Game time: {{time}}',
+          { time: new Date(now).toLocaleString() },
+        )}
+      </span>
+      <div className="flex flex-wrap items-center gap-2">
+        <Label htmlFor="game-clock-rate">{t('Speed')}</Label>
+        <Select
+          value={String(rate)}
+          onValueChange={async (value) => {
+            const nextRate = Number(value);
+            setRate(nextRate);
+            await setWorldGameClockRate(serverSlug, nextRate);
+            await refresh();
+          }}
+        >
+          <SelectTrigger
+            id="game-clock-rate"
+            className="w-28 shrink-0"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {CLOCK_RATES.map((option) => (
+              <SelectItem
+                key={option}
+                value={String(option)}
+              >
+                {option}x
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {SKIP_HOURS.map((hours) => (
+          <Button
+            key={hours}
+            size="sm"
+            onClick={async () => {
+              await skipWorldGameTime(serverSlug, hours * 60 * 60 * 1000);
+              await refresh();
+            }}
+          >
+            {t('Skip {{hours}}h', { hours })}
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 const STANDALONE_SETTINGS = [
   'isInstantUnitTravelEnabled',
@@ -383,6 +458,12 @@ export const DeveloperToolsConsole = ({
                     </div>
                   ))}
                 </div>
+              </SectionContent>
+
+              <Separator orientation="horizontal" />
+
+              <SectionContent>
+                <GameClockControls />
               </SectionContent>
             </Section>
           </TabPanel>
