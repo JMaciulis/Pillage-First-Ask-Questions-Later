@@ -25,10 +25,11 @@ The game opens at http://localhost:5173. Ctrl+C stops it. Your worlds are kept i
 
 1. Create a **new** world: tribe **Romans**, speed **3x** (older worlds don't have the switches).
 2. Preferences > turn on **Developer tools**.
-3. Developer tools (wrench button) > **Village** > **Build order** > pick the JSON from
+3. Developer tools button (top bar) > **Village** > **Build order** > pick the JSON from
    `python -m travisim.export`. This turns on, under **General**:
    - **Waiting building queue**: no 5-entry limit; each entry waits until it is affordable, then pays and starts.
    - **One building slot for Romans**: one build at a time, like TraviSim.
-4. Leave the tab open: the game only runs while the page is open.
+4. You can close the tab: when you open the world again, the game catches up on everything that
+   happened meanwhile.
 
 Settlers and celebrations in the file are skipped for now.
