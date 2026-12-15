@@ -356,7 +356,10 @@ export const updateHeroResourceProductionEffects = ({
     sql: `
       UPDATE effects
       SET
-        value = json_extract(effect.value, '$.value')
+        -- Local testing (fork): the hero production switch zeroes the bonus.
+        value = json_extract(effect.value, '$.value') * (
+          1 - COALESCE((SELECT is_hero_production_disabled FROM developer_settings LIMIT 1), 0)
+        )
       FROM
         json_each($effects) AS effect
         JOIN effect_ids

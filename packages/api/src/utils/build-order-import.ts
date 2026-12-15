@@ -5,6 +5,10 @@ import type { DbFacade } from '@pillage-first/utils/facades/database';
 import { scheduleBuildingUpgradeForVillage } from '../http/controllers/scheduled-building-upgrades-controllers';
 import { selectScheduledBuildingVirtualLevelQuery } from '../queries/scheduled-building-upgrades-queries';
 import { saveBuildOrderImport } from './build-order-log';
+import {
+  setHeroProductionDisabled,
+  setTravianVillageCulturePoints,
+} from './local-testing-settings';
 import { nullableBuildingLevelSchema } from './zod/building-schemas';
 
 // Local testing (fork): load a build order exported from TraviSim
@@ -70,7 +74,7 @@ export const importBuildOrder = (
     stoppedAt: null,
   };
 
-  // The import only makes sense with both local testing switches on
+  // The import only makes sense with the local testing switches on
   database.exec({
     sql: `
       UPDATE developer_settings
@@ -78,6 +82,9 @@ export const importBuildOrder = (
         is_single_building_queue_enabled = 1;
     `,
   });
+  // TraviSim has no hero and uses Travian's CP for village 2
+  setHeroProductionDisabled(database, true);
+  setTravianVillageCulturePoints(database, true);
 
   // TraviSim building name -> Pillage First field id
   const fieldIdByName = new Map<string, number>();

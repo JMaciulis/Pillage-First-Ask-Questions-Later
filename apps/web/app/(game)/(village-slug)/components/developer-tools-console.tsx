@@ -130,6 +130,8 @@ const STANDALONE_SETTINGS = [
   'isFreeHuntingPartiesEnabled',
   'isWaitingBuildingQueueEnabled',
   'isSingleBuildingQueueEnabled',
+  'isHeroProductionDisabled',
+  'isTravianVillageCulturePointsEnabled',
 ] as const;
 
 export const DeveloperToolsConsole = ({
@@ -328,6 +330,8 @@ export const DeveloperToolsConsole = ({
     isFreeHuntingPartiesEnabled: t('Free hunting parties'),
     isWaitingBuildingQueueEnabled: t('Waiting building queue'),
     isSingleBuildingQueueEnabled: t('One building slot for Romans'),
+    isHeroProductionDisabled: t('No hero resource production'),
+    isTravianVillageCulturePointsEnabled: t('Travian CP for village 2'),
   } as const;
 
   const SETTING_DESCRIPTIONS = {
@@ -342,6 +346,12 @@ export const DeveloperToolsConsole = ({
     ),
     isSingleBuildingQueueEnabled: t(
       'Romans build one thing at a time, like the other tribes.',
+    ),
+    isHeroProductionDisabled: t(
+      'The hero adds no resource production, like in TraviSim.',
+    ),
+    isTravianVillageCulturePointsEnabled: t(
+      'Village 2 needs the Travian CP for this server speed (500 at 3x) and the starting CP drops to match (167 at 3x).',
     ),
   } as const;
 

@@ -82,6 +82,15 @@ export const useDeveloperActions = () => {
       _onMutateResult,
       context,
     ) => {
+      // Local testing (fork): these switches change production and CP
+      if (
+        developerSettingName === 'isHeroProductionDisabled' ||
+        developerSettingName === 'isTravianVillageCulturePointsEnabled'
+      ) {
+        await context.client.invalidateQueries();
+        return;
+      }
+
       await invalidateQueries(context, [
         [developerSettingsCacheKey],
         ...(developerSettingName === 'isInstantCelebrationsEnabled'
@@ -233,6 +242,8 @@ export const useDeveloperActions = () => {
         [scheduledBuildingUpgradesCacheKey],
         [eventsCacheKey],
         [currentVillageCacheKey],
+        [effectsCacheKey],
+        [culturePointsCacheKey],
       ]);
     },
   });

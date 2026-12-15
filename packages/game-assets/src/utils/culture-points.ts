@@ -65,12 +65,32 @@ const calculateCulturePointsRequirementSpeedFactor = (
   return MAX_CULTURE_POINTS_REQUIREMENT_SPEED_FACTOR ** ((speed - 1) / 4);
 };
 
+// Local testing (fork): Travian's starting CP and village 2 CP by server speed,
+// used when the "Travian CP for village 2" developer setting is on.
+export const TRAVIAN_CULTURE_POINTS_BY_SPEED = {
+  1: { starting: 500, secondVillage: 2000 },
+  2: { starting: 250, secondVillage: 800 },
+  3: { starting: 167, secondVillage: 500 },
+  5: { starting: 100, secondVillage: 300 },
+  10: { starting: 50, secondVillage: 200 },
+} satisfies Record<
+  Server['configuration']['speed'],
+  { starting: number; secondVillage: number }
+>;
+
+export const PILLAGE_FIRST_STARTING_CULTURE_POINTS = 500;
+
 export const calculateCulturePointsRequirementForVillageCount = (
   villageCount: number,
   speed: CulturePointsRequirementSpeed,
+  secondVillageRequirement?: number,
 ): number => {
   if (villageCount <= 1) {
     return 0;
+  }
+
+  if (villageCount === 2 && secondVillageRequirement !== undefined) {
+    return secondVillageRequirement;
   }
 
   const exponent =

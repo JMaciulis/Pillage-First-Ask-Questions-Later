@@ -183,7 +183,10 @@ export const insertHeroEffectsQuery = `
     CASE
       WHEN LOWER(ti.tribe) = 'egyptians' THEN 12 * hsa.resource_production
       ELSE 9 * hsa.resource_production
-    END,
+    END * (
+      -- Local testing (fork): the hero production switch zeroes the bonus.
+      1 - COALESCE((SELECT is_hero_production_disabled FROM developer_settings LIMIT 1), 0)
+    ),
     1,
     2,
     2,

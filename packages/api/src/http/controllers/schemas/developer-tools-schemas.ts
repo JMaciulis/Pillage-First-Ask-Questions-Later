@@ -18,4 +18,6 @@ export const getDeveloperSettingsRowSchema = z.strictObject({
   is_free_hero_revive_enabled: numberSchema,
   is_waiting_building_queue_enabled: numberSchema,
   is_single_building_queue_enabled: numberSchema,
+  is_hero_production_disabled: numberSchema,
+  is_travian_village_culture_points_enabled: numberSchema,
 });

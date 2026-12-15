@@ -17,6 +17,10 @@ import {
 } from '../../utils/build-order-log';
 import { addPlayerCulturePoints } from '../../utils/culture-points';
 import { onHeroDeath } from '../../utils/hero';
+import {
+  setHeroProductionDisabled,
+  setTravianVillageCulturePoints,
+} from '../../utils/local-testing-settings';
 import { adjustLoyalty } from '../../utils/loyalty';
 import {
   addResourceSiteResourcesAt,
@@ -51,7 +55,9 @@ export const getDeveloperSettings = createController('/developer-settings', {
         is_instant_celebrations_enabled,
         is_free_hero_revive_enabled,
         is_waiting_building_queue_enabled,
-        is_single_building_queue_enabled
+        is_single_building_queue_enabled,
+        is_hero_production_disabled,
+        is_travian_village_culture_points_enabled
       FROM
         developer_settings
     `,
@@ -76,6 +82,17 @@ export const updateDeveloperSettings = createController(
     }),
   },
 )(({ database, body: { value }, path: { developerSettingName } }) => {
+  // Local testing (fork): these switches also change game state.
+  if (developerSettingName === 'isHeroProductionDisabled') {
+    setHeroProductionDisabled(database, value);
+    return;
+  }
+
+  if (developerSettingName === 'isTravianVillageCulturePointsEnabled') {
+    setTravianVillageCulturePoints(database, value);
+    return;
+  }
+
   const column = snakeCase(developerSettingName);
 
   database.exec({
@@ -152,7 +169,9 @@ export const updateDeveloperSettings = createController(
       case 'isFreeHuntingPartiesEnabled':
       case 'isFreeUnitImprovementEnabled':
       case 'isFreeUnitResearchEnabled':
-      case 'isFreeUnitTrainingEnabled': {
+      case 'isFreeUnitTrainingEnabled':
+      case 'isWaitingBuildingQueueEnabled':
+      case 'isSingleBuildingQueueEnabled': {
         break;
       }
       default: {
