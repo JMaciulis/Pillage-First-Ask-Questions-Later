@@ -17,6 +17,7 @@ import {
   heroLoadoutCacheKey,
   loyaltyCacheKey,
   scheduledBuildingUpgradesCacheKey,
+  serverCacheKey,
   villageCelebrationCacheKey,
   villageTroopsCacheKey,
 } from 'app/(game)/constants/query-keys';
@@ -244,6 +245,7 @@ export const useDeveloperActions = () => {
         [currentVillageCacheKey],
         [effectsCacheKey],
         [culturePointsCacheKey],
+        [serverCacheKey],
       ]);
     },
   });

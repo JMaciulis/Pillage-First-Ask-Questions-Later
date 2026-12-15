@@ -6,6 +6,7 @@ import { scheduleBuildingUpgradeForVillage } from '../http/controllers/scheduled
 import { selectScheduledBuildingVirtualLevelQuery } from '../queries/scheduled-building-upgrades-queries';
 import { saveBuildOrderImport } from './build-order-log';
 import {
+  restartWorldClock,
   setHeroProductionDisabled,
   setTravianVillageCulturePoints,
 } from './local-testing-settings';
@@ -91,6 +92,9 @@ export const importBuildOrder = (
   // Pillage First field id per order, for the sim comparison
   const fieldIdByIndex = new Map<number, number>();
   const importedAt = Date.now();
+
+  // The world clock starts now, like the TraviSim run
+  restartWorldClock(database, villageId, importedAt);
 
   // Saved first: the first upgrade can start (and be logged) during the import
   saveBuildOrderImport(database, villageId, importedAt, orders);

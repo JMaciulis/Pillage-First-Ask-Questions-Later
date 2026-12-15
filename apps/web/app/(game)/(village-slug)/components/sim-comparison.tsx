@@ -42,7 +42,9 @@ export const SimComparison = () => {
   if (data.importedAt === null) {
     return (
       <Text>
-        {t('No build order imported in this village yet (Village tab).')}
+        {t(
+          'No build order imported in this village yet. Use the Import button next to the build queue.',
+        )}
       </Text>
     );
   }
@@ -52,6 +54,7 @@ export const SimComparison = () => {
   const last = started.at(-1);
   const lastDelayHours =
     last?.sim && last.actual ? (last.actual.day - last.sim.day) * 24 : null;
+  const hasSimNumbers = data.rows.some((row) => row.sim?.production);
   // Where the sim expected to be by now
   const simExpected = data.rows.filter(
     (row) => row.sim !== null && row.sim.day <= elapsedDays,
@@ -75,6 +78,13 @@ export const SimComparison = () => {
             direction: lastDelayHours >= 0 ? t('behind') : t('ahead of'),
           })}`}
       </Text>
+      {!hasSimNumbers && (
+        <Text className="text-red-500">
+          {t(
+            'This file has no sim production or build times. It was exported with an older TraviSim: pull the latest TraviSim, export again and import the new file.',
+          )}
+        </Text>
+      )}
       <span className="text-xs text-muted-foreground">
         {t(
           'Production per hour (W/C/I/Cr) and stock are taken just before each order is paid. Red: more than 10% off.',
@@ -102,7 +112,7 @@ export const SimComparison = () => {
                   className="border-t border-border align-top"
                   title={
                     sim && actual
-                      ? `${t('Stock before paying')}: sim ${sim.resources.join('/')} · PF ${actual.resources.join('/')}`
+                      ? `${t('Stock before paying')}: sim ${sim.resources?.join('/') ?? '–'} · PF ${actual.resources.join('/')}`
                       : undefined
                   }
                 >
@@ -128,21 +138,28 @@ export const SimComparison = () => {
                     {actual ? Math.round(actual.buildMinutes) : '–'}
                   </td>
                   <td className="whitespace-nowrap">
-                    {sim
+                    {sim || actual
                       ? RESOURCE_LABELS.map((label, i) => {
-                          const simValue = sim.production[i];
+                          const simValue = sim?.production?.[i];
                           const actualValue = actual?.production[i];
                           return (
                             <span
                               key={label}
                               className="mr-2"
                             >
-                              {label} {Math.round(simValue)}
+                              {label}{' '}
+                              {simValue === undefined
+                                ? '–'
+                                : Math.round(simValue)}
                               {actualValue !== undefined && (
                                 <span
-                                  className={diffClassName(
-                                    percentDiff(simValue, actualValue),
-                                  )}
+                                  className={
+                                    simValue === undefined
+                                      ? undefined
+                                      : diffClassName(
+                                          percentDiff(simValue, actualValue),
+                                        )
+                                  }
                                 >
                                   →{Math.round(actualValue)}
                                 </span>

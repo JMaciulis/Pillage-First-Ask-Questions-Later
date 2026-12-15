@@ -127,3 +127,47 @@ export const setTravianVillageCulturePoints = (
     },
   });
 };
+
+const STARTING_RESOURCES = 750;
+
+// The world "starts" when a build order is imported, like a TraviSim run: the
+// elapsed game time counts from now, the village gets the starting 750 of each
+// resource and the player gets the starting CP for this speed.
+export const restartWorldClock = (
+  database: DbFacade,
+  villageId: number,
+  now: number,
+): void => {
+  database.exec({
+    sql: 'UPDATE servers SET created_at = $now;',
+    bind: { $now: now },
+  });
+
+  database.exec({
+    sql: `
+      UPDATE resource_sites
+      SET wood = $amount, clay = $amount, iron = $amount, wheat = $amount,
+        updated_at = $now
+      WHERE tile_id = (SELECT tile_id FROM villages WHERE id = $village_id);
+    `,
+    bind: { $amount: STARTING_RESOURCES, $now: now, $village_id: villageId },
+  });
+
+  const speed = database.selectValue({
+    sql: 'SELECT speed FROM servers LIMIT 1;',
+    schema: speedSchema,
+  })!;
+
+  database.exec({
+    sql: `
+      UPDATE culture_points
+      SET culture_points = $culture_points, culture_points_updated_at = $now
+      WHERE player_id = $player_id;
+    `,
+    bind: {
+      $culture_points: TRAVIAN_CULTURE_POINTS_BY_SPEED[speed].starting,
+      $now: now,
+      $player_id: PLAYER_ID,
+    },
+  });
+};

@@ -192,8 +192,9 @@ export const buildOrderComparisonRowSchema = z.strictObject({
     .strictObject({
       day: z.number(),
       buildMinutes: z.number().nullable(),
-      production: z.array(z.number()),
-      resources: z.array(z.number()),
+      // null when the file was exported without sim numbers (older TraviSim)
+      production: z.array(z.number()).nullable(),
+      resources: z.array(z.number()).nullable(),
     })
     .nullable(),
   actual: z
@@ -282,8 +283,12 @@ export const getBuildOrderComparison = (
         : {
             day: order.day,
             buildMinutes: order.buildMinutes ?? null,
-            production: RESOURCE_KEYS.map((r) => order.sim?.prod?.[r] ?? 0),
-            resources: RESOURCE_KEYS.map((r) => order.sim?.res?.[r] ?? 0),
+            production: order.sim?.prod
+              ? RESOURCE_KEYS.map((r) => order.sim?.prod?.[r] ?? 0)
+              : null,
+            resources: order.sim?.res
+              ? RESOURCE_KEYS.map((r) => order.sim?.res?.[r] ?? 0)
+              : null,
           };
 
     const log =

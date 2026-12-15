@@ -100,10 +100,38 @@ describe('build order import (local testing)', () => {
         level,
       ]),
     ).toStrictEqual([
-      [clay2.fieldId, 'CLAY_PIT', clay2.level + 1],
+      // The first upgrade already started: the import gives the starting 750
       [clay2.fieldId, 'CLAY_PIT', clay2.level + 2],
       [expect.any(Number), 'WAREHOUSE', 1],
     ]);
+  });
+
+  test('starts the world clock at the import', async () => {
+    using database = await prepareTestDatabase();
+    setResources(database, 0);
+    database.exec({ sql: 'UPDATE servers SET created_at = 0, speed = 3;' });
+    const before = Date.now();
+
+    runImport(database, []);
+
+    const state = database.selectObject({
+      sql: `
+        SELECT
+          (SELECT created_at FROM servers) AS createdAt,
+          (SELECT wood FROM resource_sites
+            WHERE tile_id = (SELECT tile_id FROM villages WHERE id = $village_id)) AS wood,
+          (SELECT culture_points FROM culture_points) AS culturePoints;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.strictObject({
+        createdAt: z.number(),
+        wood: z.number(),
+        culturePoints: z.number(),
+      }),
+    })!;
+    expect(state.createdAt).toBeGreaterThanOrEqual(before);
+    expect(state.wood).toBe(750);
+    expect(state.culturePoints).toBe(167);
   });
 
   test('skips levels the village already has and stops at a gap', async () => {
