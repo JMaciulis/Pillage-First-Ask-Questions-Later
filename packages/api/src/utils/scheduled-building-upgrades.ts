@@ -26,6 +26,7 @@ import {
   areWorkerNotificationsEnabled,
   postWorkerMessage,
 } from '../worker/notification-port';
+import { logBuildOrderStart, takeResourceSnapshot } from './build-order-log';
 import {
   assertBuildingConstructionRequirementsAreMet,
   assessBuildingConstructionRequirements,
@@ -463,6 +464,12 @@ export const promoteNextScheduledBuildingUpgrade = (
         );
       }
 
+      const isWaitingQueue = isWaitingBuildingQueueEnabled(database);
+      const startedAt = startsAt ?? Date.now();
+      const snapshot = isWaitingQueue
+        ? takeResourceSnapshot(database, villageId, startedAt)
+        : null;
+
       createEvents<'buildingLevelChange'>(database, {
         type: 'buildingLevelChange',
         villageId,
@@ -478,6 +485,17 @@ export const promoteNextScheduledBuildingUpgrade = (
         bind: { $id: scheduledUpgrade.id },
       });
       deleteWaitEventsForScheduledUpgrade(database, scheduledUpgrade);
+
+      // Local testing (fork): remember the village numbers for the sim comparison
+      if (snapshot) {
+        logBuildOrderStart(database, {
+          villageId,
+          buildingFieldId: scheduledUpgrade.buildingFieldId,
+          level: scheduledUpgrade.level,
+          startedAt,
+          snapshot,
+        });
+      }
       return;
     } catch (error) {
       if (error instanceof BuildingConstructionQueueFullError) {

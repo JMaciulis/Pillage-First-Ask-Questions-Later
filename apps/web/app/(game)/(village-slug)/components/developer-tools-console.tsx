@@ -48,6 +48,7 @@ import { Separator } from 'app/components/ui/separator';
 import { Switch } from 'app/components/ui/switch';
 import { Tab, TabList, TabPanel, Tabs } from 'app/components/ui/tabs';
 import { useLoyalty } from '../hooks/use-loyalty';
+import { SimComparison } from './sim-comparison';
 
 type DevToolsConsoleProps = {
   isOpen: boolean;
@@ -349,7 +350,7 @@ export const DeveloperToolsConsole = ({
       open={isOpen}
       onOpenChange={onOpenChange}
     >
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="sm:max-w-4xl!">
         <DialogHeader>
           <DialogTitle>{t('Developer tools')}</DialogTitle>
           <DialogDescription>
@@ -364,6 +365,7 @@ export const DeveloperToolsConsole = ({
             <Tab value="general">{t('General')}</Tab>
             <Tab value="hero">{t('Hero')}</Tab>
             <Tab value="village">{t('Village')}</Tab>
+            <Tab value="sim">{t('Sim vs PF')}</Tab>
           </TabList>
           <TabPanel value="general">
             <Section>
@@ -696,6 +698,13 @@ export const DeveloperToolsConsole = ({
                     +10
                   </Button>
                 </div>
+              </SectionContent>
+            </Section>
+          </TabPanel>
+          <TabPanel value="sim">
+            <Section>
+              <SectionContent>
+                <SimComparison />
               </SectionContent>
             </Section>
           </TabPanel>

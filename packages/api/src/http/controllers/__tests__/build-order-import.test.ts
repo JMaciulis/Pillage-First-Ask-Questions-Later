@@ -4,6 +4,7 @@ import { prepareTestDatabase } from '@pillage-first/api/testing';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
 import {
   getDeveloperSettings,
+  getVillageBuildOrderComparison,
   importVillageBuildOrder,
 } from '../developer-tools-controllers';
 import { getScheduledBuildingUpgrades } from '../scheduled-building-upgrades-controllers';
@@ -128,5 +129,70 @@ describe('build order import (local testing)', () => {
     ]);
 
     expect(result.stoppedAt?.index).toBe(1);
+  });
+
+  test('compares the sim numbers with the village when an order starts', async () => {
+    using database = await prepareTestDatabase();
+    setResources(database, 10_000);
+    const clay1 = fieldLevel(database, 'CLAY_PIT', 1);
+    const sim = {
+      prod: { wood: 60, clay: 72, iron: 36, crop: 42 },
+      res: { wood: 750, clay: 750, iron: 750, crop: 750 },
+    };
+
+    runImport(database, [
+      {
+        type: 'upgrade',
+        name: 'clay_1',
+        pf: 'CLAY_PIT',
+        nth: 1,
+        level: clay1.level + 1,
+        day: 0,
+        buildMinutes: 2,
+        sim,
+      },
+      {
+        type: 'upgrade',
+        name: 'clay_1',
+        pf: 'CLAY_PIT',
+        nth: 1,
+        level: clay1.level + 2,
+        day: 0.1,
+        buildMinutes: 5,
+        sim,
+      },
+    ]);
+
+    const { rows, importedAt } = getVillageBuildOrderComparison(
+      database,
+      createControllerArgs({ path: { villageId } }),
+    ) as {
+      rows: {
+        sim: unknown;
+        actual: {
+          day: number;
+          buildMinutes: number;
+          resources: number[];
+          production: number[];
+        } | null;
+      }[];
+      importedAt: number;
+    };
+
+    expect(importedAt).toBeGreaterThan(0);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].sim).toStrictEqual({
+      day: 0,
+      buildMinutes: 2,
+      production: [60, 72, 36, 42],
+      resources: [750, 750, 750, 750],
+    });
+    // Started right away: logged with the village's numbers before paying
+    expect(rows[0].actual?.day).toBeGreaterThanOrEqual(0);
+    expect(rows[0].actual?.buildMinutes).toBeGreaterThan(0);
+    expect(rows[0].actual?.resources[0]).toBeGreaterThan(0); // stock, capped by storage
+    expect(rows[0].actual?.production).toHaveLength(4);
+    // Still queued behind the first one
+    expect(rows[1].actual).toBeNull();
   });
 });

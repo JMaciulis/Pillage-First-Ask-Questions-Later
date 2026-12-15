@@ -11,6 +11,10 @@ import {
   buildOrderEntrySchema,
   importBuildOrder,
 } from '../../utils/build-order-import';
+import {
+  buildOrderComparisonSchema,
+  getBuildOrderComparison,
+} from '../../utils/build-order-log';
 import { addPlayerCulturePoints } from '../../utils/culture-points';
 import { onHeroDeath } from '../../utils/hero';
 import { adjustLoyalty } from '../../utils/loyalty';
@@ -444,4 +448,20 @@ export const importVillageBuildOrder = createController(
   triggerKick();
 
   return result!;
+});
+
+// Local testing (fork): sim vs Pillage First numbers for each imported order
+export const getVillageBuildOrderComparison = createController(
+  '/developer/villages/:villageId/build-order-comparison',
+  {
+    summary: 'Compare the imported TraviSim build order with this village',
+    requestParams: {
+      path: z.strictObject({
+        villageId: z.coerce.number().int().positive(),
+      }),
+    },
+    response: buildOrderComparisonSchema,
+  },
+)(({ database, path: { villageId } }) => {
+  return getBuildOrderComparison(database, villageId);
 });

@@ -4,6 +4,7 @@ import { buildingIdSchema } from '@pillage-first/types/models/building';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
 import { scheduleBuildingUpgradeForVillage } from '../http/controllers/scheduled-building-upgrades-controllers';
 import { selectScheduledBuildingVirtualLevelQuery } from '../queries/scheduled-building-upgrades-queries';
+import { saveBuildOrderImport } from './build-order-log';
 import { nullableBuildingLevelSchema } from './zod/building-schemas';
 
 // Local testing (fork): load a build order exported from TraviSim
@@ -80,6 +81,12 @@ export const importBuildOrder = (
 
   // TraviSim building name -> Pillage First field id
   const fieldIdByName = new Map<string, number>();
+  // Pillage First field id per order, for the sim comparison
+  const fieldIdByIndex = new Map<number, number>();
+  const importedAt = Date.now();
+
+  // Saved first: the first upgrade can start (and be logged) during the import
+  saveBuildOrderImport(database, villageId, importedAt, orders);
 
   const findFieldId = (
     order: BuildOrderEntry,
@@ -152,6 +159,7 @@ export const importBuildOrder = (
       break;
     }
     const buildingFieldId = fieldIdOrError;
+    fieldIdByIndex.set(index, buildingFieldId);
 
     const virtualLevel =
       database.selectValue({
@@ -204,5 +212,34 @@ export const importBuildOrder = (
     result.scheduled += 1;
   }
 
+  // Now that every order has its field, store them with the import
+  saveBuildOrderFieldIds(database, villageId, orders, fieldIdByIndex);
+
   return result;
+};
+
+const saveBuildOrderFieldIds = (
+  database: DbFacade,
+  villageId: number,
+  orders: BuildOrderEntry[],
+  fieldIdByIndex: Map<number, number>,
+): void => {
+  database.exec({
+    sql: `
+      UPDATE build_order_imports
+      SET data = $data
+      WHERE id = (
+        SELECT MAX(id) FROM build_order_imports WHERE village_id = $village_id
+      );
+    `,
+    bind: {
+      $village_id: villageId,
+      $data: JSON.stringify(
+        orders.map((order, index) => ({
+          ...order,
+          fieldId: fieldIdByIndex.get(index) ?? null,
+        })),
+      ),
+    },
+  });
 };
