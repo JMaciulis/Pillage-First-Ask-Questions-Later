@@ -16,7 +16,7 @@ import { FaDiscord, FaGithub, FaSkull } from 'react-icons/fa6';
 import { GiWheat } from 'react-icons/gi';
 import { GoGraph } from 'react-icons/go';
 import { HiStar } from 'react-icons/hi2';
-import { LuBookMarked, LuClock, LuScrollText } from 'react-icons/lu';
+import { LuBookMarked, LuScrollText } from 'react-icons/lu';
 import { MdFace, MdOutlineHolidayVillage, MdSettings } from 'react-icons/md';
 import { PiListChecks, PiPathBold } from 'react-icons/pi';
 import { RiAuctionLine } from 'react-icons/ri';
@@ -41,11 +41,11 @@ import {
 } from '@pillage-first/game-assets/utils/hero';
 import type { Resource } from '@pillage-first/types/models/resource';
 import { formatNumber } from '@pillage-first/utils/format';
-import { getGameClockState } from '@pillage-first/utils/game-clock';
 import { parseResourcesFromRFC } from '@pillage-first/utils/map';
 import type { Route } from '@react-router/types/app/(game)/(village-slug)/+types/layout';
 import { ConstructionQueue } from 'app/(game)/(village-slug)/components/construction-queue';
 import { DeveloperToolsButton } from 'app/(game)/(village-slug)/components/developer-tools-button';
+import { GameClockPopover } from 'app/(game)/(village-slug)/components/game-clock-popover';
 import { PreferencesUpdater } from 'app/(game)/(village-slug)/components/preferences-updater';
 import { ResourceCounter } from 'app/(game)/(village-slug)/components/resource-counter';
 import { Resources } from 'app/(game)/(village-slug)/components/resources';
@@ -56,13 +56,11 @@ import { useCenterHorizontally } from 'app/(game)/(village-slug)/hooks/dom/use-c
 import { useMediaQuery } from 'app/(game)/(village-slug)/hooks/dom/use-media-query';
 import { useVillageSwitchNavigation } from 'app/(game)/(village-slug)/hooks/routes/use-village-switch-navigation';
 import { useCollectableQuestCount } from 'app/(game)/(village-slug)/hooks/use-collectable-quest-count';
-import { useCountdown } from 'app/(game)/(village-slug)/hooks/use-countdown';
 import { useCulturePointsProgress } from 'app/(game)/(village-slug)/hooks/use-culture-points-progress';
 import { useHero } from 'app/(game)/(village-slug)/hooks/use-hero';
 import { useHeroAdventures } from 'app/(game)/(village-slug)/hooks/use-hero-adventures';
 import { usePlayerVillageListing } from 'app/(game)/(village-slug)/hooks/use-player-village-listing';
 import { usePreferences } from 'app/(game)/(village-slug)/hooks/use-preferences';
-import { useServer } from 'app/(game)/(village-slug)/hooks/use-server';
 import { useUnreadReportCount } from 'app/(game)/(village-slug)/hooks/use-unread-report-count';
 import { CurrentVillageBuildingQueueContextProvider } from 'app/(game)/(village-slug)/providers/current-village-building-queue-provider';
 import { CurrentVillageComputedEffectsContext } from 'app/(game)/(village-slug)/providers/current-village-computed-effects-context';
@@ -238,39 +236,6 @@ const MobileCulturePointsProgress = () => {
       <span className="relative text-2xs text-white text-shadow-lg tabular-nums">
         {percentage}%
       </span>
-    </span>
-  );
-};
-
-// Local testing (fork): game time since the world was created, and the game
-// clock speed when it is not 1x
-const DesktopElapsedTime = () => {
-  const { t } = useTranslation();
-  const { server } = useServer();
-  const now = useCountdown();
-  const elapsedSeconds = Math.max(
-    0,
-    Math.floor((now - server.createdAt) / 1000),
-  );
-  const days = Math.floor(elapsedSeconds / 86_400);
-  const hours = Math.floor((elapsedSeconds % 86_400) / 3600);
-  const minutes = Math.floor((elapsedSeconds % 3600) / 60);
-  const seconds = elapsedSeconds % 60;
-  const pad = (value: number) => String(value).padStart(2, '0');
-  const { rate } = getGameClockState();
-
-  return (
-    <span
-      title={t('Game time since the world was created ({{days}} days)', {
-        days: (elapsedSeconds / 86_400).toFixed(2),
-      })}
-      className="inline-flex items-center justify-center gap-1 rounded-sm border border-[#f1f1f1] dark:border-border p-1 my-1 text-sm tabular-nums whitespace-nowrap"
-    >
-      <LuClock className="size-4 shrink-0 text-muted-foreground" />
-      {days}d {pad(hours)}:{pad(minutes)}:{pad(seconds)}
-      {rate !== 1 && (
-        <span className="text-xs text-muted-foreground">{rate}x</span>
-      )}
     </span>
   );
 };
@@ -840,7 +805,7 @@ const TopNavigation = ({ onDeveloperToolsToggle }: TopNavigationProps) => {
             </nav>
             <div className="flex flex-1 justify-end gap-2">
               <Suspense fallback={null}>
-                <DesktopElapsedTime />
+                <GameClockPopover />
               </Suspense>
               <DesktopPopulation />
               <Suspense fallback={null}>
