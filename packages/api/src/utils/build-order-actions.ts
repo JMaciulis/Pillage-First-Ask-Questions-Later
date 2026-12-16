@@ -31,6 +31,10 @@ export type BuildOrderActionType = (typeof BUILD_ORDER_ACTION_TYPES)[number];
 
 export const ACTION_CHECK_INTERVAL_MS = 60_000;
 
+// Open entries read per run: the runner stops at the first one that waits, and
+// files with thousands of raids made reading them all on every event slow
+const OPEN_BATCH = 50;
+
 const tableExists = (database: DbFacade, name: string): boolean =>
   database.selectValue({
     sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name;",
@@ -322,7 +326,8 @@ export const makeDueBuildOrderActions = (
         SELECT id, order_index, type, data, after_started, sim_tick
         FROM build_order_actions
         WHERE village_id = $village_id AND done_at IS NULL
-        ORDER BY order_index;
+        ORDER BY order_index
+        LIMIT ${OPEN_BATCH};
       `,
       bind: { $village_id: villageId },
       schema: z.strictObject({
@@ -346,13 +351,15 @@ export const makeDueBuildOrderActions = (
 
   // The file's NPC trades run in the same order (it has actions, so
   // makeDueBuildOrderTrades leaves them to us)
+  let tradeBatchFull = false;
   if (tableExists(database, 'build_order_trades')) {
     const trades = database.selectObjects({
       sql: `
         SELECT id, order_index, sell, buy, give, after_started, sim_tick
         FROM build_order_trades
         WHERE village_id = $village_id AND done_at IS NULL
-        ORDER BY order_index;
+        ORDER BY order_index
+        LIMIT ${OPEN_BATCH};
       `,
       bind: { $village_id: villageId },
       schema: z.strictObject({
@@ -377,14 +384,31 @@ export const makeDueBuildOrderActions = (
         simTick: row.sim_tick,
       });
     }
+    tradeBatchFull = trades.length === OPEN_BATCH;
     open.sort((x, y) => x.orderIndex - y.orderIndex);
   }
+
+  // Each list was read only up to OPEN_BATCH entries: past the last one read of
+  // a full list, the other list could skip entries, so stop there and read again
+  const actionBatchFull =
+    open.filter((entry) => entry.kind === 'action').length === OPEN_BATCH;
+  let cutoff = Number.POSITIVE_INFINITY;
+  for (const [kind, full] of [
+    ['action', actionBatchFull],
+    ['trade', tradeBatchFull],
+  ] as const) {
+    if (full) {
+      const last = open.filter((entry) => entry.kind === kind).at(-1);
+      cutoff = Math.min(cutoff, last ? last.orderIndex : cutoff);
+    }
+  }
+  const batch = open.filter((entry) => entry.orderIndex <= cutoff);
 
   // Never earlier than the sim did it: the file's amounts (trades, troops) fit
   // the sim's village at that minute
   const importedAt = getActionReplayStart(database, villageId);
 
-  for (const entry of open) {
+  for (const entry of batch) {
     if (
       importedAt !== null &&
       entry.simTick !== null &&
@@ -437,6 +461,11 @@ export const makeDueBuildOrderActions = (
       sql: 'UPDATE build_order_actions SET done_at = $done_at, last_error = NULL WHERE id = $id;',
       bind: { $id: entry.id, $done_at: timestamp },
     });
+  }
+
+  // All read entries ran: there may be more
+  if (cutoff !== Number.POSITIVE_INFINITY) {
+    makeDueBuildOrderActions(database, createEvents, villageId, timestamp);
   }
 };
 

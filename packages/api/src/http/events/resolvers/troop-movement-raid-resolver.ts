@@ -12,6 +12,7 @@ import {
   selectVillageIdByTileIdQuery,
 } from '../../../queries/village-queries';
 import { stealResourcesFromTarget } from '../../../utils/combat';
+import { addRaidedLoot } from '../../../utils/raided-total';
 import {
   isScoutingMovement,
   isTravisimCombatEnabled,
@@ -89,6 +90,8 @@ const resolveRaidMovement: Resolver<GameEvent<'troopMovementRaid'>> = (
     calculateTotalCarryCapacity(troops),
     crannyCapacity,
   );
+  // Local testing (fork): the top bar's raided total
+  addRaidedLoot(database, villageId, loot);
 
   createEvents<'troopMovementReturn'>(database, {
     villageId,

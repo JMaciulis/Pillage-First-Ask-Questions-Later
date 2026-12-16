@@ -37,6 +37,7 @@ import {
 import { selectCombatDefensesQuery } from '../queries/troop-movement-queries';
 import { selectTribeByVillageId } from '../queries/village-queries';
 import { getCombatInput, stealResourcesFromTarget } from './combat';
+import { addRaidedLoot } from './raided-total';
 import { insertBattleReport, insertScoutingReport } from './report';
 import {
   calculateResourceSiteResourcesAt,
@@ -254,6 +255,7 @@ export const resolveTravisimRaid = (
     getCrannyCapacity(database, targetVillageId, targetTileId),
   );
   sendHome(database, createEvents, event, survivors, loot);
+  addRaidedLoot(database, event.villageId, loot);
 
   const before = countTroops(troops);
   const after = countTroops(survivors);

@@ -24,6 +24,7 @@ import {
   getPlayerCulturePointsRequirementContext,
   updatePlayerCulturePointsAt,
 } from '../../utils/culture-points';
+import { getPlayerRaidedTotal } from '../../utils/raided-total';
 import { getVillagePlayerId } from '../../utils/village';
 import { numberSchema } from '../../utils/zod/primitive-schemas';
 import { createController } from '../controller';
@@ -146,8 +147,8 @@ export const getVillageCulturePoints = createController(
   });
 });
 
-// Local testing (fork): everything this village's player has stolen in raids, from the battle
-// reports of raids sent from any of the player's villages (deleting reports lowers it).
+// Local testing (fork): everything this village's player has stolen in raids
+// (a running total: PF keeps only the newest 1000 reports).
 export const getVillageRaidedTotal = createController(
   '/villages/:villageId/raided-total',
   {
@@ -164,42 +165,10 @@ export const getVillageRaidedTotal = createController(
     }),
   },
 )(({ database, path: { villageId } }) => {
-  const playerId = getVillagePlayerId(database, villageId);
-  const row = database.selectObject({
-    sql: `
-      SELECT
-        COUNT(*) AS raids,
-        COALESCE(SUM(br.loot_wood), 0) AS wood,
-        COALESCE(SUM(br.loot_clay), 0) AS clay,
-        COALESCE(SUM(br.loot_iron), 0) AS iron,
-        COALESCE(SUM(br.loot_wheat), 0) AS wheat
-      FROM
-        battle_reports br
-        JOIN villages v ON v.tile_id = br.origin_tile_id
-      WHERE
-        br.is_raid = 1
-        AND v.player_id = $player_id;
-    `,
-    bind: { $player_id: playerId },
-    schema: z.strictObject({
-      raids: z.number(),
-      wood: z.number(),
-      clay: z.number(),
-      iron: z.number(),
-      wheat: z.number(),
-    }),
-  })!;
-  const loot: [number, number, number, number] = [
-    row.wood,
-    row.clay,
-    row.iron,
-    row.wheat,
-  ];
-  return {
-    raids: row.raids,
-    loot,
-    total: row.wood + row.clay + row.iron + row.wheat,
-  };
+  return getPlayerRaidedTotal(
+    database,
+    getVillagePlayerId(database, villageId),
+  );
 });
 
 export const rearrangeBuildingFields = createController(

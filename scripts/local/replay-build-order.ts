@@ -59,7 +59,7 @@ try {
   };
   const lines = [
     `PF: ${result.eventsResolved} events in ${days} days`,
-    `raids  sim ${simRaids.length}, loot ${sum(simRaids.map((r: { loot: Record<string, number> }) => sum(Object.values(r.loot))))} | PF ${result.raids.length}, loot ${sum(result.raids.map((r: { loot: number }) => r.loot))}`,
+    `raids  sim ${simRaids.length}, loot ${sum(simRaids.map((r: { loot: Record<string, number> }) => sum(Object.values(r.loot))))} | PF ${result.raided.raids}, loot ${result.raided.total}`,
     `scout reports: PF ${result.scoutReports}`,
     `actions done ${result.actions.filter((a: { doneAt: number | null }) => a.doneAt !== null).length}/${result.actions.length}`,
     `troops PF ${JSON.stringify(result.troopsHome)}`,

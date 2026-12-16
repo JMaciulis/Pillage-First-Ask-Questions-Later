@@ -1,3 +1,4 @@
+import { PLAYER_ID } from '@pillage-first/game-assets/player';
 // Local testing (fork): replay an imported TraviSim run without a browser.
 // Seeds a world from the file's seed (PF's own seeders), imports the file
 // like the Import button does, then resolves every event in time order with
@@ -13,6 +14,7 @@ import { resolveEvent } from '../http/events/resolve-event';
 import { getBuildOrderActions } from './build-order-actions';
 import { type BuildOrderEntry, importBuildOrder } from './build-order-import';
 import { getBuildOrderComparison } from './build-order-log';
+import { getPlayerRaidedTotal } from './raided-total';
 import { calculateResourceSiteResourcesAt } from './resource-site';
 
 type HeadlessReplayArgs = {
@@ -169,6 +171,8 @@ export const replayHeadless = async ({
 
     return {
       import: result,
+      // all raids (the battle reports below keep only PF's newest 1000)
+      raided: getPlayerRaidedTotal(database, PLAYER_ID),
       comparison: getBuildOrderComparison(database, villageId).rows,
       buildings,
       quests: quests.map((q) => ({
