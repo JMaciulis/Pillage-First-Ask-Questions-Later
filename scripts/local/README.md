@@ -33,3 +33,20 @@ The game opens at http://localhost:5173. Ctrl+C stops it. Your worlds are kept i
    happened meanwhile.
 
 Settlers and celebrations in the file are skipped for now.
+
+## Export a seed's neighbours for TraviSim
+
+TraviSim doesn't make up its own neighbours: it loads the NPC villages that Pillage First
+generates for a seed. This builds the world in memory with PF's own seeders (no browser) and
+writes the villages around yours to JSON (format `pf-neighbours/1`):
+
+```powershell
+npm run export-neighbours -- --seed 23223ca711 --tribe gauls --speed 3 --map-size 100 --radius 10 --out neighbours.json
+```
+
+Per village: position and distance, owner and tribe, population, every field and building with its
+level, wall, cranny capacity, troops at home, net production per hour, storage and resources at world
+creation. `units` and `walls` hold the combat stats of every unit and wall that appears.
+
+The same seed, map size, speed and tribe in **Create new game world** gives the same neighbours
+in the browser, so sim actions can be replayed there against the same villages.
