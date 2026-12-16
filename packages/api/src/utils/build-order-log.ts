@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { PLAYER_ID } from '@pillage-first/game-assets/player';
+import { getQuestRewards } from '@pillage-first/game-assets/utils/quests';
 import { questIdSchema } from '@pillage-first/types/models/quest';
 import {
   type Resource,
   resourceSchema,
 } from '@pillage-first/types/models/resource';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
+import { isResourceQuestReward } from '@pillage-first/utils/guards/quest';
 import type { CreateEvents } from '../http/events/resolver';
 import { executeNpcTrade, previewNpcTrade } from './npc-trade';
 import { collectQuestReward } from './quest-collection';
@@ -104,6 +106,60 @@ export const ensureBuildOrderTables = (database: DbFacade): void => {
       sql: 'ALTER TABLE build_order_log ADD COLUMN building_id TEXT;',
     });
   }
+
+  // Added later: the sim minute of each trade, so a file with military
+  // actions never trades earlier than the sim did
+  const hasTradeSimTick =
+    database.selectValue({
+      sql: "SELECT COUNT(*) FROM pragma_table_info('build_order_trades') WHERE name = 'sim_tick';",
+      schema: z.number(),
+    }) === 1;
+  if (!hasTradeSimTick) {
+    database.exec({
+      sql: 'ALTER TABLE build_order_trades ADD COLUMN sim_tick INTEGER;',
+    });
+  }
+  const hasQuestSimTick =
+    database.selectValue({
+      sql: "SELECT COUNT(*) FROM pragma_table_info('build_order_quests') WHERE name = 'sim_tick';",
+      schema: z.number(),
+    }) === 1;
+  if (!hasQuestSimTick) {
+    database.exec({
+      sql: 'ALTER TABLE build_order_quests ADD COLUMN sim_tick INTEGER;',
+    });
+  }
+};
+
+// Local testing (fork): files with military actions (travisim-build-order/4)
+// replay their trades, actions and quest claims no earlier than the sim's
+// minute (their amounts fit the sim's village then). The import time, or null
+// for other files.
+export const getActionReplayStart = (
+  database: DbFacade,
+  villageId: number,
+): number | null => {
+  if (
+    !tableExists(database, 'build_order_actions') ||
+    !tableExists(database, 'build_order_imports')
+  ) {
+    return null;
+  }
+  const actions = database.selectValue({
+    sql: 'SELECT COUNT(*) FROM build_order_actions WHERE village_id = $village_id;',
+    bind: { $village_id: villageId },
+    schema: z.number(),
+  })!;
+  if (actions === 0) {
+    return null;
+  }
+  return (
+    database.selectValue({
+      sql: 'SELECT MAX(imported_at) FROM build_order_imports WHERE village_id = $village_id;',
+      bind: { $village_id: villageId },
+      schema: z.number().nullable(),
+    }) ?? null
+  );
 };
 
 const buildOrderTablesExist = (database: DbFacade): boolean =>
@@ -254,18 +310,20 @@ export const addBuildOrderQuest = (
     orderIndex: number;
     questId: string;
     afterStarted: number;
+    simTick?: number | null;
   },
 ): void => {
   database.exec({
     sql: `
-      INSERT INTO build_order_quests (village_id, order_index, quest_id, after_started)
-      VALUES ($village_id, $order_index, $quest_id, $after_started);
+      INSERT INTO build_order_quests (village_id, order_index, quest_id, after_started, sim_tick)
+      VALUES ($village_id, $order_index, $quest_id, $after_started, $sim_tick);
     `,
     bind: {
       $village_id: args.villageId,
       $order_index: args.orderIndex,
       $quest_id: args.questId,
       $after_started: args.afterStarted,
+      $sim_tick: args.simTick ?? null,
     },
   });
 };
@@ -280,6 +338,40 @@ const tableExists = (database: DbFacade, name: string): boolean =>
 // Claim the build order's quest rewards that are due: in order, each once the
 // upgrades before it have started and PF has the quest completed. Called after
 // an upgrade is paid and when a build finishes, like the sim checks.
+// Whether a quest's resource reward fits in storage now (like TraviSim's claim
+// rule); null for an unknown quest id.
+const parsedRewardFits = (
+  database: DbFacade,
+  villageId: number,
+  questId: string,
+  timestamp: number,
+): boolean | null => {
+  const parsed = questIdSchema.safeParse(questId);
+  if (!parsed.success) {
+    return null;
+  }
+  let amount = 0;
+  for (const reward of getQuestRewards(parsed.data)) {
+    if (isResourceQuestReward(reward)) {
+      amount += reward.amount;
+    }
+  }
+  if (amount === 0) {
+    return true;
+  }
+  const site = calculateResourceSiteResourcesAt(
+    database,
+    getVillageTileId(database, villageId),
+    timestamp,
+  );
+  return (
+    site.currentWood + amount <= site.warehouseCapacity &&
+    site.currentClay + amount <= site.warehouseCapacity &&
+    site.currentIron + amount <= site.warehouseCapacity &&
+    site.currentWheat + amount <= site.granaryCapacity
+  );
+};
+
 export const claimDueBuildOrderQuests = (
   database: DbFacade,
   villageId: number,
@@ -297,7 +389,7 @@ export const claimDueBuildOrderQuests = (
 
   const due = database.selectObjects({
     sql: `
-      SELECT id, quest_id AS questId
+      SELECT id, quest_id AS questId, sim_tick AS simTick
       FROM build_order_quests
       WHERE village_id = $village_id
         AND claimed_at IS NULL
@@ -305,10 +397,30 @@ export const claimDueBuildOrderQuests = (
       ORDER BY order_index;
     `,
     bind: { $village_id: villageId, $started: startedCount },
-    schema: z.strictObject({ id: z.number(), questId: z.string() }),
+    schema: z.strictObject({
+      id: z.number(),
+      questId: z.string(),
+      simTick: z.number().nullable(),
+    }),
   });
+  const replayStart = getActionReplayStart(database, villageId);
 
-  for (const { id, questId } of due) {
+  for (const { id, questId, simTick } of due) {
+    if (
+      replayStart !== null &&
+      simTick !== null &&
+      timestamp < replayStart + simTick * 60_000
+    ) {
+      // Not before the sim claimed it (the reward may not fit yet)
+      return;
+    }
+    if (
+      replayStart !== null &&
+      parsedRewardFits(database, villageId, questId, timestamp) === false
+    ) {
+      // The sim claims only when the reward fits in storage: wait for room
+      return;
+    }
     const snapshot = takeResourceSnapshot(database, villageId, timestamp);
     const parsedQuestId = questIdSchema.safeParse(questId);
     if (
@@ -364,12 +476,13 @@ export const addBuildOrderTrade = (
     buy: Resource;
     give: number;
     afterStarted: number;
+    simTick?: number | null;
   },
 ): void => {
   database.exec({
     sql: `
-      INSERT INTO build_order_trades (village_id, order_index, sell, buy, give, after_started)
-      VALUES ($village_id, $order_index, $sell, $buy, $give, $after_started);
+      INSERT INTO build_order_trades (village_id, order_index, sell, buy, give, after_started, sim_tick)
+      VALUES ($village_id, $order_index, $sell, $buy, $give, $after_started, $sim_tick);
     `,
     bind: {
       $village_id: args.villageId,
@@ -378,6 +491,7 @@ export const addBuildOrderTrade = (
       $buy: args.buy,
       $give: args.give,
       $after_started: args.afterStarted,
+      $sim_tick: args.simTick ?? null,
     },
   });
 };

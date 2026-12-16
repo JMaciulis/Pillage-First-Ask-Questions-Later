@@ -12,6 +12,7 @@ import { migrateAndSeed } from '../db';
 import { resolveEvent } from '../http/events/resolve-event';
 import { getBuildOrderActions } from './build-order-actions';
 import { type BuildOrderEntry, importBuildOrder } from './build-order-import';
+import { getBuildOrderComparison } from './build-order-log';
 import { calculateResourceSiteResourcesAt } from './resource-site';
 
 type HeadlessReplayArgs = {
@@ -130,9 +131,54 @@ export const replayHeadless = async ({
       schema: z.strictObject({ buildingId: z.string(), level: z.number() }),
     });
 
+    const trades = database.selectObjects({
+      sql: `
+        SELECT order_index AS orderIndex, sell, buy, give, received, done_at AS doneAt,
+          wood, clay, iron, wheat, wheat_production AS wheatProduction
+        FROM build_order_trades WHERE village_id = $village_id ORDER BY order_index;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.strictObject({
+        orderIndex: z.number(),
+        sell: z.string(),
+        buy: z.string(),
+        give: z.number(),
+        received: z.number().nullable(),
+        doneAt: z.number().nullable(),
+        // the village's stock just before the trade
+        wood: z.number().nullable(),
+        clay: z.number().nullable(),
+        iron: z.number().nullable(),
+        wheat: z.number().nullable(),
+        wheatProduction: z.number().nullable(),
+      }),
+    });
+
+    const quests = database.selectObjects({
+      sql: `
+        SELECT order_index AS orderIndex, quest_id AS questId, claimed_at AS claimedAt
+        FROM build_order_quests WHERE village_id = $village_id ORDER BY order_index;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.strictObject({
+        orderIndex: z.number(),
+        questId: z.string(),
+        claimedAt: z.number().nullable(),
+      }),
+    });
+
     return {
       import: result,
+      comparison: getBuildOrderComparison(database, villageId).rows,
       buildings,
+      quests: quests.map((q) => ({
+        ...q,
+        day: q.claimedAt === null ? null : (q.claimedAt - start) / DAY_MS,
+      })),
+      trades: trades.map((t) => ({
+        ...t,
+        day: t.doneAt === null ? null : (t.doneAt - start) / DAY_MS,
+      })),
       eventsResolved: resolved,
       days,
       raids: raids.map((r) => ({ ...r, day: (r.timestamp - start) / DAY_MS })),

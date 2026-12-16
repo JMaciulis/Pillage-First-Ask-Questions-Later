@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { GameEvent } from '@pillage-first/types/models/game-event';
 import { makeDueBuildOrderActions } from '../../../utils/build-order-actions';
+import { claimDueBuildOrderQuests } from '../../../utils/build-order-log';
 import { promoteNextScheduledBuildingUpgrade } from '../../../utils/scheduled-building-upgrades';
 import { defineEventResolver, type Resolver } from '../resolver';
 
@@ -9,6 +10,8 @@ import { defineEventResolver, type Resolver } from '../resolver';
 const resolveBuildOrderActionCheck: Resolver<
   GameEvent<'buildOrderActionCheck'>
 > = (database, event, createEvents) => {
+  // Quest claims that waited for the sim's minute
+  claimDueBuildOrderQuests(database, event.villageId, event.resolvesAt);
   makeDueBuildOrderActions(
     database,
     createEvents,

@@ -17,7 +17,7 @@ import {
 import { type UnitId, unitIdSchema } from '@pillage-first/types/models/unit';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
 import type { CreateEvents } from '../http/events/resolver';
-import { runBuildOrderTrade } from './build-order-log';
+import { getActionReplayStart, runBuildOrderTrade } from './build-order-log';
 import { getVillageTileId } from './village';
 
 export const BUILD_ORDER_ACTION_TYPES = [
@@ -303,6 +303,7 @@ export const makeDueBuildOrderActions = (
         type: BuildOrderActionType;
         data: string;
         afterStarted: number;
+        simTick: number | null;
       }
     | {
         kind: 'trade';
@@ -312,12 +313,13 @@ export const makeDueBuildOrderActions = (
         buy: Resource;
         give: number;
         afterStarted: number;
+        simTick: number | null;
       };
 
   const open: OpenEntry[] = database
     .selectObjects({
       sql: `
-        SELECT id, order_index, type, data, after_started
+        SELECT id, order_index, type, data, after_started, sim_tick
         FROM build_order_actions
         WHERE village_id = $village_id AND done_at IS NULL
         ORDER BY order_index;
@@ -329,6 +331,7 @@ export const makeDueBuildOrderActions = (
         type: z.enum(BUILD_ORDER_ACTION_TYPES),
         data: z.string(),
         after_started: z.number(),
+        sim_tick: z.number().nullable(),
       }),
     })
     .map((row) => ({
@@ -338,6 +341,7 @@ export const makeDueBuildOrderActions = (
       type: row.type,
       data: row.data,
       afterStarted: row.after_started,
+      simTick: row.sim_tick,
     }));
 
   // The file's NPC trades run in the same order (it has actions, so
@@ -345,7 +349,7 @@ export const makeDueBuildOrderActions = (
   if (tableExists(database, 'build_order_trades')) {
     const trades = database.selectObjects({
       sql: `
-        SELECT id, order_index, sell, buy, give, after_started
+        SELECT id, order_index, sell, buy, give, after_started, sim_tick
         FROM build_order_trades
         WHERE village_id = $village_id AND done_at IS NULL
         ORDER BY order_index;
@@ -358,6 +362,7 @@ export const makeDueBuildOrderActions = (
         buy: resourceSchema,
         give: z.number(),
         after_started: z.number(),
+        sim_tick: z.number().nullable(),
       }),
     });
     for (const row of trades) {
@@ -369,12 +374,25 @@ export const makeDueBuildOrderActions = (
         buy: row.buy,
         give: row.give,
         afterStarted: row.after_started,
+        simTick: row.sim_tick,
       });
     }
     open.sort((x, y) => x.orderIndex - y.orderIndex);
   }
 
+  // Never earlier than the sim did it: the file's amounts (trades, troops) fit
+  // the sim's village at that minute
+  const importedAt = getActionReplayStart(database, villageId);
+
   for (const entry of open) {
+    if (
+      importedAt !== null &&
+      entry.simTick !== null &&
+      timestamp < importedAt + entry.simTick * 60_000
+    ) {
+      scheduleCheck(database, createEvents, villageId, timestamp);
+      return;
+    }
     if (entry.afterStarted > startedCount) {
       // Upgrades before it haven't started yet: a build start checks again
       scheduleCheck(database, createEvents, villageId, timestamp);

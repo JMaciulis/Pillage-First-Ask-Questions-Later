@@ -61,7 +61,8 @@ describe('TraviSim actions import (local testing)', () => {
           tile: target,
           name: 'Farm',
           troops: { PHALANX: 5 },
-          tick: 40,
+          // Same minute as the training: only the troops make it wait
+          tick: 0,
         },
       ],
     });
@@ -86,7 +87,7 @@ describe('TraviSim actions import (local testing)', () => {
       unitId: 'PHALANX',
       count: 5,
       targetName: 'Farm',
-      simTick: 40,
+      simTick: 0,
       lastError: 'waiting for 5 PHALANX at home',
     });
   });
@@ -125,6 +126,18 @@ describe('TraviSim actions import (local testing)', () => {
     expect(eventCount(database, 'buildingLevelChange')).toBe(0);
     const [train] = getBuildOrderActions(database, villageId);
     expect(train.lastError).toBe('Not enough resources');
+  });
+
+  test('an action never runs before its sim minute', async () => {
+    using database = await prepareTestDatabase();
+    setTestBuildingLevel(database, villageId, 'BARRACKS', 1);
+    setResources(database, 5000);
+    runImport(database, {
+      seed: '23223ca711',
+      orders: [{ type: 'train', pfUnit: 'PHALANX', count: 1, tick: 30 }],
+    });
+    expect(eventCount(database, 'troopTraining')).toBe(0);
+    expect(eventCount(database, 'buildOrderActionCheck')).toBe(1);
   });
 
   test('raids need a world with the same seed', async () => {

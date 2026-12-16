@@ -224,6 +224,7 @@ export const importBuildOrder = (
         orderIndex: index,
         questId: order.quest,
         afterStarted: result.scheduled,
+        simTick: order.tick ?? null,
       });
       result.quests += 1;
       continue;
@@ -243,6 +244,7 @@ export const importBuildOrder = (
         buy: order.buy === 'crop' ? 'wheat' : order.buy,
         give: order.give,
         afterStarted: result.scheduled,
+        simTick: order.tick ?? null,
       });
       result.trades += 1;
       // A trade before any build is running is made right away, before the
