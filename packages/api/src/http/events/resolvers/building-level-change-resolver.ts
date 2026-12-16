@@ -1,5 +1,6 @@
 import { getBuildingDefinition } from '@pillage-first/game-assets/utils/buildings';
 import type { GameEvent } from '@pillage-first/types/models/game-event';
+import { makeDueBuildOrderActions } from '../../../utils/build-order-actions';
 import {
   claimDueBuildOrderQuests,
   makeDueBuildOrderTrades,
@@ -45,6 +46,8 @@ const resolveBuildingLevelChange: Resolver<GameEvent<'buildingLevelChange'>> = (
     claimDueBuildOrderQuests(database, villageId, resolvesAt);
     // and its NPC trades, made when the build slot is free again
     makeDueBuildOrderTrades(database, createEvents, villageId, resolvesAt);
+    // and its research, training, raids and scouting
+    makeDueBuildOrderActions(database, createEvents, villageId, resolvesAt);
 
     promoteNextScheduledBuildingUpgrade(
       createEvents,

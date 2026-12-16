@@ -444,11 +444,14 @@ export const importVillageBuildOrder = createController(
       orders: z.array(buildOrderEntrySchema),
       // travisim-build-order/2: the sim has PF's hero production
       hero: z.boolean().optional(),
+      // travisim-build-order/4: the Pillage First seed the run played on
+      seed: z.string().optional(),
     }),
     response: z.strictObject({
       scheduled: z.number(),
       quests: z.number(),
       trades: z.number(),
+      actions: z.number(),
       skipped: z.array(
         z.strictObject({
           index: z.number(),
@@ -461,11 +464,14 @@ export const importVillageBuildOrder = createController(
         .nullable(),
     }),
   },
-)(({ database, path: { villageId }, body: { orders, hero } }) => {
+)(({ database, path: { villageId }, body: { orders, hero, seed } }) => {
   let result: ReturnType<typeof importBuildOrder> | undefined;
 
   database.transaction((db) => {
-    result = importBuildOrder(db, villageId, orders, { hero: hero === true });
+    result = importBuildOrder(db, villageId, orders, {
+      hero: hero === true,
+      seed,
+    });
   });
 
   triggerKick();

@@ -13,6 +13,12 @@ import {
 } from '../../../queries/village-queries';
 import { stealResourcesFromTarget } from '../../../utils/combat';
 import {
+  isScoutingMovement,
+  isTravisimCombatEnabled,
+  resolveTravisimRaid,
+  resolveTravisimScouting,
+} from '../../../utils/travisim-combat';
+import {
   getMovementDuration,
   getTravelDuration,
 } from '../../../utils/troop-movements';
@@ -26,6 +32,24 @@ const resolveRaidMovement: Resolver<GameEvent<'troopMovementRaid'>> = (
   createEvents,
 ) => {
   const { villageId, resolvesAt, troops, originTileId, targetTileId } = args;
+
+  // Local testing (fork): TraviSim combat and scouting
+  if (isTravisimCombatEnabled(database)) {
+    if (isScoutingMovement(args)) {
+      resolveTravisimScouting(database, createEvents, args);
+    } else {
+      resolveTravisimRaid(database, createEvents, args);
+    }
+    const playerVillageIds = database.selectValues({
+      sql: selectPlayerVillageIdByTileIdQuery,
+      bind: { $tile_id: targetTileId, $player_id: PLAYER_ID },
+      schema: villageSchema.shape.id,
+    });
+    return {
+      affectedVillageIds: [villageId, ...playerVillageIds],
+      affectedTileIds: [originTileId, targetTileId],
+    };
+  }
 
   let crannyCapacity = 0;
 

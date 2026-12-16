@@ -49,11 +49,13 @@ type AdjustLoyaltyArgs = { amount: number };
 type ImportBuildOrderArgs = {
   orders: Record<string, unknown>[];
   hero?: boolean;
+  seed?: string;
 };
 export type ImportBuildOrderResult = {
   scheduled: number;
   quests: number;
   trades: number;
+  actions: number;
   skipped: {
     index: number;
     kind: 'already-built' | 'unsupported';
@@ -232,13 +234,13 @@ export const useDeveloperActions = () => {
     Error,
     ImportBuildOrderArgs
   >({
-    mutationFn: async ({ orders, hero }) => {
+    mutationFn: async ({ orders, hero, seed }) => {
       const { data } = await apiClient.post(
         '/developer/villages/:villageId/build-order',
         {
           path: { villageId: currentVillage.id },
           // The file's contents are checked by the API's schema
-          body: { orders, hero } as never,
+          body: { orders, hero, seed } as never,
         },
       );
 

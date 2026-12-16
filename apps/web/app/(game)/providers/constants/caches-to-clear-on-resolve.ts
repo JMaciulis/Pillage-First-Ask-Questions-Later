@@ -287,6 +287,16 @@ export const cachesToClearOnResolve: Handlers = {
       ]),
     ];
   },
+  // Local testing (fork): an imported TraviSim action may have started
+  buildOrderActionCheck: ({ affectedVillageIds }) => {
+    return [
+      [currentVillageCacheKey],
+      ...affectedVillageIds.flatMap((villageId) => [
+        [eventsCacheKey, 'troopTraining', villageId],
+        [eventsCacheKey, 'unitResearch', villageId],
+      ]),
+    ];
+  },
   scheduledBuildingUpgradeWait: ({ affectedVillageIds }) => {
     return [
       [currentVillageCacheKey],

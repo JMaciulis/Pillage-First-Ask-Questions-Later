@@ -1,0 +1,364 @@
+// Local testing (fork): replay a TraviSim run's military actions
+// (travisim-build-order/4): academy research, troop training, raids and
+// scouting, against the same Pillage First neighbours (same seed).
+//
+// Each action runs, in file order, once the upgrades before it in the file
+// have started and Pillage First can do it (resources, research done, troops
+// at home). While any action waits, a "buildOrderActionCheck" event tries
+// again every game minute. What happened is stored per action, for the
+// comparison with the sim.
+
+import { z } from 'zod';
+import { getUnitDefinition } from '@pillage-first/game-assets/utils/units';
+import { type UnitId, unitIdSchema } from '@pillage-first/types/models/unit';
+import type { DbFacade } from '@pillage-first/utils/facades/database';
+import type { CreateEvents } from '../http/events/resolver';
+import { getVillageTileId } from './village';
+
+export const BUILD_ORDER_ACTION_TYPES = [
+  'research',
+  'train',
+  'raid',
+  'scout',
+] as const;
+
+export type BuildOrderActionType = (typeof BUILD_ORDER_ACTION_TYPES)[number];
+
+export const ACTION_CHECK_INTERVAL_MS = 60_000;
+
+const tableExists = (database: DbFacade, name: string): boolean =>
+  database.selectValue({
+    sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name;",
+    bind: { $name: name },
+    schema: z.number(),
+  }) === 1;
+
+export const ensureBuildOrderActionsTable = (database: DbFacade): void => {
+  database.exec({
+    sql: `
+      CREATE TABLE IF NOT EXISTS build_order_actions (
+        id INTEGER PRIMARY KEY,
+        village_id INTEGER NOT NULL,
+        order_index INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        data TEXT NOT NULL,
+        after_started INTEGER NOT NULL,
+        sim_tick INTEGER,
+        done_at INTEGER,
+        last_error TEXT
+      );
+    `,
+  });
+};
+
+export const clearBuildOrderActions = (
+  database: DbFacade,
+  villageId: number,
+): void => {
+  if (!tableExists(database, 'build_order_actions')) {
+    return;
+  }
+  database.exec({
+    sql: 'DELETE FROM build_order_actions WHERE village_id = $village_id;',
+    bind: { $village_id: villageId },
+  });
+};
+
+export const addBuildOrderAction = (
+  database: DbFacade,
+  args: {
+    villageId: number;
+    orderIndex: number;
+    type: BuildOrderActionType;
+    data: Record<string, unknown>;
+    afterStarted: number;
+    simTick: number | null;
+  },
+): void => {
+  ensureBuildOrderActionsTable(database);
+  database.exec({
+    sql: `
+      INSERT INTO build_order_actions (village_id, order_index, type, data, after_started, sim_tick)
+      VALUES ($village_id, $order_index, $type, $data, $after_started, $sim_tick);
+    `,
+    bind: {
+      $village_id: args.villageId,
+      $order_index: args.orderIndex,
+      $type: args.type,
+      $data: JSON.stringify(args.data),
+      $after_started: args.afterStarted,
+      $sim_tick: args.simTick,
+    },
+  });
+};
+
+const troopsDataSchema = z.record(z.string(), z.int().positive());
+
+const actionDataSchema = z.looseObject({
+  pfUnit: unitIdSchema.optional(),
+  count: z.int().positive().optional(),
+  tile: z.int().positive().optional(),
+  what: z.enum(['resources', 'defences']).optional(),
+  troops: troopsDataSchema.optional(),
+});
+
+class Wait extends Error {}
+
+const troopsAtHome = (
+  database: DbFacade,
+  tileId: number,
+  unitId: UnitId,
+): number =>
+  database.selectValue({
+    sql: `
+      SELECT COALESCE(SUM(amount), 0) FROM troops
+      WHERE tile_id = $tile_id AND source_tile_id = $tile_id
+        AND unit_id = (SELECT id FROM unit_ids WHERE unit = $unit_id);
+    `,
+    bind: { $tile_id: tileId, $unit_id: unitId },
+    schema: z.number(),
+  })!;
+
+// Units of this type still training, or out and coming back
+const moreComing = (
+  database: DbFacade,
+  villageId: number,
+  unitId: UnitId,
+): boolean =>
+  database.selectValue({
+    sql: `
+      SELECT COUNT(*) FROM events
+      WHERE village_id = $village_id
+        AND (
+          (type = 'troopTraining' AND json_extract(meta, '$.unitId') = $unit_id)
+          OR (
+            type IN ('troopMovementRaid', 'troopMovementReturn')
+            AND EXISTS (
+              SELECT 1 FROM json_each(json_extract(meta, '$.troops'))
+              WHERE json_extract(value, '$.unitId') = $unit_id
+            )
+          )
+        );
+    `,
+    bind: { $village_id: villageId, $unit_id: unitId },
+    schema: z.number(),
+  })! > 0;
+
+const trainingBuilding = (unitId: UnitId) => {
+  const { category } = getUnitDefinition(unitId);
+  return category === 'cavalry'
+    ? ({
+        buildingId: 'STABLE',
+        durationEffectId: 'stableTrainingDuration',
+      } as const)
+    : ({
+        buildingId: 'BARRACKS',
+        durationEffectId: 'barracksTrainingDuration',
+      } as const);
+};
+
+const runAction = (
+  database: DbFacade,
+  createEvents: CreateEvents,
+  villageId: number,
+  type: BuildOrderActionType,
+  data: z.infer<typeof actionDataSchema>,
+  timestamp: number,
+): void => {
+  const tileId = getVillageTileId(database, villageId);
+
+  if (type === 'research') {
+    createEvents<'unitResearch'>(database, {
+      type: 'unitResearch',
+      villageId,
+      unitId: data.pfUnit!,
+      startsAt: timestamp,
+    });
+    return;
+  }
+
+  if (type === 'train') {
+    const unitId = data.pfUnit!;
+    const { buildingId, durationEffectId } = trainingBuilding(unitId);
+    // After what this building is training already, like the training queue
+    const queueEnd = database.selectValue({
+      sql: `
+        SELECT COALESCE(MAX(resolves_at), $now) FROM events
+        WHERE type = 'troopTraining' AND village_id = $village_id
+          AND json_extract(meta, '$.buildingId') = $building_id;
+      `,
+      bind: {
+        $now: timestamp,
+        $village_id: villageId,
+        $building_id: buildingId,
+      },
+      schema: z.number(),
+    })!;
+    createEvents<'troopTraining'>(database, {
+      type: 'troopTraining',
+      villageId,
+      unitId,
+      amount: data.count!,
+      buildingId,
+      durationEffectId,
+      batchId: `travisim-${timestamp}-${unitId}`,
+      startsAt: Math.max(queueEnd, timestamp),
+    });
+    return;
+  }
+
+  // raid / scout: the sim's amounts. Losses can differ a little from the
+  // sim, so when no more of a unit is training or on its way, the troops at
+  // home go instead (if any).
+  const wanted: [UnitId, number][] = [];
+  for (const [unitId, amount] of Object.entries(data.troops ?? {}) as [
+    UnitId,
+    number,
+  ][]) {
+    const home = troopsAtHome(database, tileId, unitId);
+    if (home >= amount) {
+      wanted.push([unitId, amount]);
+    } else if (home > 0 && !moreComing(database, villageId, unitId)) {
+      wanted.push([unitId, home]);
+    } else {
+      throw new Wait(`waiting for ${amount} ${unitId} at home`);
+    }
+  }
+  createEvents<'troopMovementRaid'>(database, {
+    type: 'troopMovementRaid',
+    villageId,
+    troops: wanted.map(([unitId, amount]) => ({
+      unitId,
+      amount,
+      tileId,
+      sourceTileId: tileId,
+    })),
+    originTileId: tileId,
+    targetTileId: data.tile!,
+    ...(type === 'scout'
+      ? {
+          scoutingTarget:
+            data.what === 'resources' ? 'resources' : 'defensiveStructures',
+        }
+      : {}),
+    startsAt: timestamp,
+  });
+};
+
+const scheduleCheck = (
+  database: DbFacade,
+  createEvents: CreateEvents,
+  villageId: number,
+  timestamp: number,
+): void => {
+  const pending = database.selectValue({
+    sql: `
+      SELECT COUNT(*) FROM events
+      WHERE type = 'buildOrderActionCheck' AND village_id = $village_id;
+    `,
+    bind: { $village_id: villageId },
+    schema: z.number(),
+  })!;
+  if (pending > 0) {
+    return;
+  }
+  createEvents<'buildOrderActionCheck'>(database, {
+    type: 'buildOrderActionCheck',
+    villageId,
+    startsAt: timestamp,
+    duration: ACTION_CHECK_INTERVAL_MS,
+  });
+};
+
+// Run the due actions in order; stop at the first one that has to wait.
+export const makeDueBuildOrderActions = (
+  database: DbFacade,
+  createEvents: CreateEvents,
+  villageId: number,
+  timestamp: number,
+): void => {
+  if (!tableExists(database, 'build_order_actions')) {
+    return;
+  }
+
+  const startedCount = tableExists(database, 'build_order_log')
+    ? database.selectValue({
+        sql: 'SELECT COUNT(*) FROM build_order_log WHERE village_id = $village_id;',
+        bind: { $village_id: villageId },
+        schema: z.number(),
+      })!
+    : 0;
+
+  const open = database.selectObjects({
+    sql: `
+      SELECT id, type, data, after_started
+      FROM build_order_actions
+      WHERE village_id = $village_id AND done_at IS NULL
+      ORDER BY order_index;
+    `,
+    bind: { $village_id: villageId },
+    schema: z.strictObject({
+      id: z.number(),
+      type: z.enum(BUILD_ORDER_ACTION_TYPES),
+      data: z.string(),
+      after_started: z.number(),
+    }),
+  });
+
+  for (const action of open) {
+    if (action.after_started > startedCount) {
+      // Upgrades before it haven't started yet: a build start checks again
+      scheduleCheck(database, createEvents, villageId, timestamp);
+      return;
+    }
+    try {
+      runAction(
+        database,
+        createEvents,
+        villageId,
+        action.type,
+        actionDataSchema.parse(JSON.parse(action.data)),
+        timestamp,
+      );
+    } catch (error) {
+      database.exec({
+        sql: 'UPDATE build_order_actions SET last_error = $error WHERE id = $id;',
+        bind: {
+          $id: action.id,
+          $error: error instanceof Error ? error.message : String(error),
+        },
+      });
+      scheduleCheck(database, createEvents, villageId, timestamp);
+      return;
+    }
+    database.exec({
+      sql: 'UPDATE build_order_actions SET done_at = $done_at, last_error = NULL WHERE id = $id;',
+      bind: { $id: action.id, $done_at: timestamp },
+    });
+  }
+};
+
+export const buildOrderActionRowSchema = z.strictObject({
+  orderIndex: z.number(),
+  type: z.enum(BUILD_ORDER_ACTION_TYPES),
+  simTick: z.number().nullable(),
+  doneAt: z.number().nullable(),
+  lastError: z.string().nullable(),
+});
+
+export const getBuildOrderActions = (database: DbFacade, villageId: number) => {
+  if (!tableExists(database, 'build_order_actions')) {
+    return [];
+  }
+  return database.selectObjects({
+    sql: `
+      SELECT order_index AS orderIndex, type, sim_tick AS simTick,
+        done_at AS doneAt, last_error AS lastError
+      FROM build_order_actions
+      WHERE village_id = $village_id
+      ORDER BY order_index;
+    `,
+    bind: { $village_id: villageId },
+    schema: buildOrderActionRowSchema,
+  });
+};

@@ -22,7 +22,8 @@
     "extract-sql-seeder-usage": "node scripts/extract-sql-seeder-usage.ts",
     "generate-github-data": "node scripts/generate-github-data.ts",
     "generate-screenshots": "node scripts/generate-screenshots.ts",
-    "export-neighbours": "node scripts/local/export-neighbours.ts"
+    "export-neighbours": "node scripts/local/export-neighbours.ts",
+    "replay-build-order": "node scripts/local/replay-build-order.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

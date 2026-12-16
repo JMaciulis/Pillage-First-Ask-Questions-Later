@@ -19,6 +19,7 @@ export const BuildOrderImportButton = () => {
     scheduled,
     quests,
     trades,
+    actions,
     skipped,
     stoppedAt,
   }: ImportBuildOrderResult) => {
@@ -35,6 +36,14 @@ export const BuildOrderImportButton = () => {
         t(
           '{{count}} NPC trades are made in order, each when the build slot is free.',
           { count: trades },
+        ),
+      );
+    }
+    if (actions > 0) {
+      parts.push(
+        t(
+          '{{count}} research, training, raid and scouting orders run in order, each when it can.',
+          { count: actions },
         ),
       );
     }
@@ -84,13 +93,18 @@ export const BuildOrderImportButton = () => {
       const orders = Array.isArray(data) ? data : data.orders;
       // travisim-build-order/2 files say the sim had PF's hero production
       const hero = !Array.isArray(data) && data.hero === true;
+      // travisim-build-order/4 files name the seed their neighbours come from
+      const seed =
+        !Array.isArray(data) && typeof data.seed === 'string'
+          ? data.seed
+          : undefined;
       if (!Array.isArray(orders)) {
         toast.error(t('The file has no "orders" list.'));
         return;
       }
       const toastId = toast.loading(t('Loading build order...'));
       importBuildOrder(
-        { orders, hero },
+        { orders, hero, seed },
         {
           onSuccess: (result) => {
             const message = describeImport(result);
