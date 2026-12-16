@@ -7,6 +7,7 @@ import { useCurrentVillage } from 'app/(game)/(village-slug)/hooks/current-villa
 import { useHero } from 'app/(game)/(village-slug)/hooks/use-hero';
 import { VillageSlugContext } from 'app/(game)/(village-slug)/providers/village-slug-context';
 import {
+  actionQueueCacheKey,
   collectableQuestCountCacheKey,
   culturePointsCacheKey,
   currentVillageCacheKey,
@@ -18,6 +19,7 @@ import {
   heroLoadoutCacheKey,
   loyaltyCacheKey,
   questsCacheKey,
+  raidedTotalCacheKey,
   scheduledBuildingUpgradesCacheKey,
   serverCacheKey,
   villageCelebrationCacheKey,
@@ -257,6 +259,8 @@ export const useDeveloperActions = () => {
         [serverCacheKey],
         [questsCacheKey],
         [collectableQuestCountCacheKey],
+        [actionQueueCacheKey],
+        [raidedTotalCacheKey],
       ]);
     },
   });

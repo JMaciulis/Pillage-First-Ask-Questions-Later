@@ -31,7 +31,7 @@ export const BuildOrderImportButton = () => {
         }),
       );
     }
-    if (trades > 0) {
+    if (trades > 0 && actions === 0) {
       parts.push(
         t(
           '{{count}} NPC trades are made in order, each when the build slot is free.',
@@ -42,8 +42,8 @@ export const BuildOrderImportButton = () => {
     if (actions > 0) {
       parts.push(
         t(
-          '{{count}} research, training, raid and scouting orders run in order, each when it can.',
-          { count: actions },
+          '{{count}} research, training, raid and scouting orders and {{trades}} NPC trades run in file order with the upgrades, never before the sim did them. See them in the action queue.',
+          { count: actions, trades },
         ),
       );
     }
