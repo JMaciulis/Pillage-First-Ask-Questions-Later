@@ -7,6 +7,7 @@ import { buildingLevelChangeResolver } from './resolvers/building-level-change-r
 import { gatherersHutGatheringTripResolver } from './resolvers/gatherers-hut-gathering-trip-resolver';
 import { heroRevivalResolver } from './resolvers/hero-revival-resolver';
 import { huntersLodgeHuntResolver } from './resolvers/hunters-lodge-hunt-resolver';
+import { npcTradeResolver } from './resolvers/npc-trade-resolver';
 import { resourceTransferResolver } from './resolvers/resource-transfer-resolver';
 import { scheduledBuildingUpgradeWaitResolver } from './resolvers/scheduled-building-upgrade-wait-resolver';
 import { tradeRouteResolver } from './resolvers/trade-route-resolver';
@@ -50,6 +51,7 @@ const gameEventResolvers: GameEventResolverMap = {
   resourceTransfer: resourceTransferResolver,
   tradeRoute: tradeRouteResolver,
   scheduledBuildingUpgradeWait: scheduledBuildingUpgradeWaitResolver,
+  npcTrade: npcTradeResolver,
 };
 
 export const getEventResolver = <T extends GameEventType>(

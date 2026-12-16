@@ -21,8 +21,10 @@ import { selectTribeByVillageId } from '../../../queries/village-queries';
 import {
   createTradeRoute,
   deleteTradeRoute,
+  getNpcTradePreview,
   listTradeRoutes,
   setTradeRoutePaused,
+  tradeWithNpc,
   transferResources,
   updateTradeRoute,
 } from '../marketplace-controllers';
@@ -1520,5 +1522,120 @@ describe('marketplace-controllers', () => {
 
     expect(list()).toStrictEqual([]);
     expect(eventCount()).toBe(0);
+  });
+});
+
+describe('npc trade (local testing)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('buys a resource instantly and keeps the merchants busy', async () => {
+    using database = await prepareTestDatabase();
+
+    database.exec({ sql: 'DELETE FROM events;' });
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+
+    const village = getPlayerVillage(database);
+    setTestBuildingLevel(database, village.id, 'MARKETPLACE', 3, 32);
+    setTestVillageResources(
+      database,
+      village.tileId,
+      // below the 800 a village without a warehouse holds
+      { wood: 790, clay: 100, iron: 100, wheat: 100 },
+      NOW,
+    );
+
+    const preview = getNpcTradePreview(
+      database,
+      createControllerArgs<'/villages/:villageId/npc-trade'>({
+        path: { villageId: village.id },
+        query: { buy: 'iron' },
+      }),
+    ) as { freeMerchants: number; plan: { received: number } | null };
+    expect(preview.freeMerchants).toBe(3);
+    expect(preview.plan).not.toBeNull();
+
+    const plan = tradeWithNpc(
+      database,
+      createControllerArgs<'/villages/:villageId/npc-trade', 'post'>({
+        path: { villageId: village.id },
+        body: { buy: 'iron' },
+      }),
+    ) as {
+      given: { wood: number; clay: number; iron: number; wheat: number };
+      received: number;
+      merchantAmount: number;
+    };
+
+    expect(plan).toStrictEqual(preview.plan);
+    expect(plan.given.wood).toBeGreaterThan(0);
+    expect(plan.given.iron).toBe(0);
+    const capacity = merchantsMap.get(village.tribe)!.merchantCapacity;
+    expect(
+      plan.given.wood + plan.given.clay + plan.given.wheat,
+    ).toBeLessThanOrEqual(3 * capacity);
+    expect(getVillageResources(database, village.tileId)).toStrictEqual({
+      wood: 790 - plan.given.wood,
+      clay: 100 - plan.given.clay,
+      iron: 100 + plan.received,
+      wheat: 100 - plan.given.wheat,
+    });
+
+    const event = database.selectObject({
+      sql: `
+        SELECT starts_at, duration, JSON_EXTRACT(meta, '$.merchantAmount') AS merchants
+        FROM events WHERE type = 'npcTrade';
+      `,
+      schema: z.strictObject({
+        starts_at: z.number(),
+        duration: z.number(),
+        merchants: z.number(),
+      }),
+    })!;
+    const speed = database.selectValue({
+      sql: 'SELECT speed FROM servers LIMIT 1;',
+      schema: z.number(),
+    })!;
+    expect(event).toStrictEqual({
+      starts_at: NOW,
+      duration: Math.ceil(7_200_000 / speed),
+      merchants: plan.merchantAmount,
+    });
+
+    const after = getNpcTradePreview(
+      database,
+      createControllerArgs<'/villages/:villageId/npc-trade'>({
+        path: { villageId: village.id },
+        query: { buy: 'clay' },
+      }),
+    ) as { freeMerchants: number };
+    expect(after.freeMerchants).toBe(3 - plan.merchantAmount);
+  });
+
+  test('without a marketplace nothing is traded', async () => {
+    using database = await prepareTestDatabase();
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+
+    const village = getPlayerVillage(database);
+    database.exec({
+      sql: `
+        DELETE FROM building_fields
+        WHERE village_id = $village_id
+          AND building_id = (SELECT id FROM building_ids WHERE building = 'MARKETPLACE');
+      `,
+      bind: { $village_id: village.id },
+    });
+
+    const plan = tradeWithNpc(
+      database,
+      createControllerArgs<'/villages/:villageId/npc-trade', 'post'>({
+        path: { villageId: village.id },
+        body: { buy: 'iron' },
+      }),
+    );
+    expect(plan).toBeNull();
   });
 });

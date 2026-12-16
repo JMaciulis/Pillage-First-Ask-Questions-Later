@@ -448,6 +448,7 @@ export const importVillageBuildOrder = createController(
     response: z.strictObject({
       scheduled: z.number(),
       quests: z.number(),
+      trades: z.number(),
       skipped: z.array(
         z.strictObject({
           index: z.number(),

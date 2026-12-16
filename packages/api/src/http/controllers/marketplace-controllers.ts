@@ -1,6 +1,11 @@
 import { z } from 'zod';
+import {
+  resourceSchema,
+  resourcesSchema,
+} from '@pillage-first/types/models/resource';
 import { tileIdSchema } from '@pillage-first/types/models/tile';
 import { tradeRouteSchema } from '@pillage-first/types/models/trade-route';
+import type { DbFacade } from '@pillage-first/utils/facades/database';
 import {
   deleteTradeRouteEventQuery,
   deleteTradeRouteQuery,
@@ -13,6 +18,7 @@ import {
   getMerchantAmount,
   getVillageMerchantStatsWithTargetByTileId,
 } from '../../utils/marketplace';
+import { executeNpcTrade, previewNpcTrade } from '../../utils/npc-trade';
 import {
   getTradeRoute,
   getTradeRoutes,
@@ -20,6 +26,7 @@ import {
   scheduleTradeRoute,
   validateTradeRoute,
 } from '../../utils/trade-routes';
+import { getVillagePlayerId } from '../../utils/village';
 import { createController } from '../controller';
 import { triggerKick } from '../events/scheduler/scheduler-signal';
 import {
@@ -252,4 +259,72 @@ export const deleteTradeRoute = createController(
   });
 
   triggerKick();
+});
+
+// Local testing (fork): NPC trade (the TraviSim rule, see utils/npc-trade.ts)
+const npcTradePathSchema = z.strictObject({
+  villageId: z.coerce.number().int().positive(),
+});
+
+const npcTradePlanSchema = z.strictObject({
+  given: resourcesSchema,
+  received: z.number(),
+  merchantAmount: z.number(),
+});
+
+const requireOwnVillage = (
+  database: DbFacade,
+  villageId: number,
+  playerId: number,
+) => {
+  if (getVillagePlayerId(database, villageId) !== playerId) {
+    throw new Error('Village does not belong to player');
+  }
+};
+
+export const getNpcTradePreview = createController(
+  '/villages/:villageId/npc-trade',
+  {
+    summary: 'What an NPC trade for one resource would give and get now',
+    requestParams: {
+      path: npcTradePathSchema,
+      query: z.strictObject({ buy: resourceSchema }),
+    },
+    response: z.strictObject({
+      marketplaceLevel: z.number(),
+      freeMerchants: z.number(),
+      rate: z.number().nullable(),
+      plan: npcTradePlanSchema.nullable(),
+    }),
+  },
+)(
+  ({
+    database,
+    context: { playerId },
+    path: { villageId },
+    query: { buy },
+  }) => {
+    requireOwnVillage(database, villageId, playerId);
+    return previewNpcTrade(database, villageId, buy, Date.now());
+  },
+);
+
+export const tradeWithNpc = createController(
+  '/villages/:villageId/npc-trade',
+  'post',
+  {
+    summary: 'Buy one resource from the NPC merchant with the other three',
+    requestParams: {
+      path: npcTradePathSchema,
+    },
+    requestBody: z.strictObject({ buy: resourceSchema }),
+    response: npcTradePlanSchema.nullable(),
+  },
+)(({ database, context: { playerId }, path: { villageId }, body: { buy } }) => {
+  let plan = null as ReturnType<typeof executeNpcTrade>;
+  database.transaction((db) => {
+    requireOwnVillage(db, villageId, playerId);
+    plan = executeNpcTrade(db, createEvents, villageId, buy, Date.now());
+  });
+  return plan;
 });

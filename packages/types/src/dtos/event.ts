@@ -176,6 +176,14 @@ export const createEventDtoSchema = z.discriminatedUnion('type', [
     tradeRouteId: z.int().positive(),
   }),
   z.strictObject({
+    type: z.literal('npcTrade'),
+    ...villageEventSchema,
+    merchantAmount: z.int().positive(),
+    resources: resourcesSchema,
+    buy: z.enum(['wood', 'clay', 'iron', 'wheat']),
+    received: z.int().positive(),
+  }),
+  z.strictObject({
     type: z.literal('scheduledBuildingUpgradeWait'),
     ...villageEventSchema,
     buildingFieldId: z.int().positive(),

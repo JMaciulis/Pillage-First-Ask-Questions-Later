@@ -60,6 +60,15 @@ type ScheduledBuildingUpgradeWaitEvent = {
   scheduledUpgradeId: number;
 };
 
+// Local testing (fork): NPC trade in the Marketplace. Instant; the event only
+// keeps the merchants busy until it resolves.
+type NpcTradeEvent = {
+  merchantAmount: number;
+  resources: Resources; // given
+  buy: keyof Resources;
+  received: number;
+};
+
 type GatherersHutGatheringTripEvent = {
   troops: Troop[];
 };
@@ -160,6 +169,7 @@ export const gameEventTypeSchema = z.enum([
   'resourceTransfer',
   'tradeRoute',
   'scheduledBuildingUpgradeWait',
+  'npcTrade',
 ]);
 
 export const troopMovementTypeSchema = gameEventTypeSchema.extract([
@@ -199,6 +209,7 @@ export type GameEventTypeToEventArgsMap<T extends GameEventType> = {
   tradeRoute: TradeRouteEvent & VillageGameEvent;
   scheduledBuildingUpgradeWait: ScheduledBuildingUpgradeWaitEvent &
     VillageGameEvent;
+  npcTrade: NpcTradeEvent & VillageGameEvent;
 }[T];
 
 export type TroopMovementEvent =

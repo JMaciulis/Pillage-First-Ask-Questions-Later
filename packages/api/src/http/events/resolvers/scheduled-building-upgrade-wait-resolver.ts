@@ -1,4 +1,5 @@
 import type { GameEvent } from '@pillage-first/types/models/game-event';
+import { makeDueBuildOrderTrades } from '../../../utils/build-order-log';
 import { promoteNextScheduledBuildingUpgrade } from '../../../utils/scheduled-building-upgrades';
 import { defineEventResolver, type Resolver } from '../resolver';
 
@@ -8,6 +9,9 @@ const resolveScheduledBuildingUpgradeWait: Resolver<
   GameEvent<'scheduledBuildingUpgradeWait'>
 > = (database, event, createEvents) => {
   const { villageId, buildingFieldId, resolvesAt } = event;
+
+  // NPC trades of an imported build order that are due before this upgrade
+  makeDueBuildOrderTrades(database, createEvents, villageId, resolvesAt);
 
   promoteNextScheduledBuildingUpgrade(
     createEvents,

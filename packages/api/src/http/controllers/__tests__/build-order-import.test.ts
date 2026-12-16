@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
-import { prepareTestDatabase } from '@pillage-first/api/testing';
+import {
+  prepareTestDatabase,
+  setTestBuildingLevel,
+} from '@pillage-first/api/testing';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
+import { makeDueBuildOrderTrades } from '../../../utils/build-order-log';
+import { createEvents } from '../../../utils/create-event';
 import {
   getDeveloperSettings,
   getVillageBuildOrderComparison,
@@ -31,6 +36,7 @@ const runImport = (database: DbFacade, orders: unknown[]) =>
   ) as {
     scheduled: number;
     quests: number;
+    trades: number;
     skipped: { index: number; kind: string; reason: string }[];
     stoppedAt: { index: number; reason: string } | null;
   };
@@ -292,6 +298,81 @@ describe('build order import (local testing)', () => {
     ]);
     expect(rows[0].actual).not.toBeNull();
     expect(rows[2].actual).toBeNull();
+  });
+
+  test('replays NPC trades with the same rule as the sim', async () => {
+    using database = await prepareTestDatabase();
+    setTestBuildingLevel(database, villageId, 'MARKETPLACE', 2, 32);
+    const wood1 = fieldLevel(database, 'WOODCUTTER', 1);
+
+    // The import starts the village at 750 of each resource
+    const result = runImport(database, [
+      { type: 'trade', buy: 'iron', get: 0, day: 0 },
+      {
+        type: 'upgrade',
+        name: 'wood_1',
+        pf: 'WOODCUTTER',
+        nth: 1,
+        level: wood1.level + 1,
+        day: 0,
+      },
+      { type: 'trade', buy: 'clay', get: 50, day: 0.01 },
+    ]);
+    expect(result.trades).toBe(2);
+    expect(result.scheduled).toBe(1);
+
+    const selectTrades = () =>
+      database.selectObjects({
+        sql: `
+          SELECT buy, done_at IS NOT NULL AS done, received
+          FROM build_order_trades ORDER BY order_index;
+        `,
+        schema: z.strictObject({
+          buy: z.string(),
+          done: z.number(),
+          received: z.number().nullable(),
+        }),
+      });
+    // The first trade came before any build: made at once, but with every
+    // resource at 750 there was nothing to buy. The second waits for wood_1.
+    expect(selectTrades()).toStrictEqual([
+      { buy: 'iron', done: 1, received: 0 },
+      { buy: 'clay', done: 0, received: null },
+    ]);
+
+    // wood_1 is done (and paid for with more clay than the rest): now it trades
+    const finishedAt = database.selectValue({
+      sql: `
+        SELECT starts_at + duration FROM events
+        WHERE type = 'buildingLevelChange' AND village_id = $village_id;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.number(),
+    })!;
+    makeDueBuildOrderTrades(database, createEvents, villageId, finishedAt);
+    const [, clayTrade] = selectTrades();
+    expect(clayTrade.done).toBe(1);
+    expect(clayTrade.received).toBeGreaterThan(0);
+    expect(
+      database.selectValue({
+        sql: "SELECT COUNT(*) FROM events WHERE type = 'npcTrade';",
+        schema: z.number(),
+      }),
+    ).toBe(1);
+
+    const { rows } = getVillageBuildOrderComparison(
+      database,
+      createControllerArgs({ path: { villageId } }),
+    ) as {
+      rows: { type: string; name: string | null; actual: unknown }[];
+    };
+    expect(rows.map(({ type, name }) => [type, name])).toStrictEqual([
+      ['trade', 'buy iron +0'],
+      ['upgrade', 'wood_1'],
+      ['trade', 'buy clay +50'],
+    ]);
+    expect(rows[0].actual).not.toBeNull();
+    expect(rows[2].actual).not.toBeNull();
   });
 
   test('keeps hero production for files with a hero', async () => {

@@ -53,7 +53,8 @@ const usedMerchantAmount = `
   COALESCE(
     (
       WITH transfers AS MATERIALIZED (
-        SELECT village_id, meta FROM events WHERE type = 'resourceTransfer'
+        SELECT village_id, meta FROM events
+        WHERE type IN ('resourceTransfer', 'npcTrade')
       )
       SELECT SUM(CAST(JSON_EXTRACT(meta, '$.merchantAmount') AS INTEGER))
       FROM transfers

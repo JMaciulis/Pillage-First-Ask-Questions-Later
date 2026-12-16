@@ -18,6 +18,7 @@ export const BuildOrderImportButton = () => {
   const describeImport = ({
     scheduled,
     quests,
+    trades,
     skipped,
     stoppedAt,
   }: ImportBuildOrderResult) => {
@@ -27,6 +28,14 @@ export const BuildOrderImportButton = () => {
         t('{{count}} quest rewards are claimed in order as they come up.', {
           count: quests,
         }),
+      );
+    }
+    if (trades > 0) {
+      parts.push(
+        t(
+          '{{count}} NPC trades are made in order, each when the build slot is free.',
+          { count: trades },
+        ),
       );
     }
     const alreadyBuilt = skipped.filter(({ kind }) => kind === 'already-built');

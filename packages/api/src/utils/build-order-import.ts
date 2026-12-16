@@ -6,9 +6,12 @@ import { scheduleBuildingUpgradeForVillage } from '../http/controllers/scheduled
 import { selectScheduledBuildingVirtualLevelQuery } from '../queries/scheduled-building-upgrades-queries';
 import {
   addBuildOrderQuest,
+  addBuildOrderTrade,
   claimDueBuildOrderQuests,
+  makeDueBuildOrderTrades,
   saveBuildOrderImport,
 } from './build-order-log';
+import { createEvents } from './create-event';
 import {
   restartWorldClock,
   setHeroProductionDisabled,
@@ -21,7 +24,7 @@ import { nullableBuildingLevelSchema } from './zod/building-schemas';
 // waiting building queue of one village.
 
 export const buildOrderEntrySchema = z.looseObject({
-  type: z.enum(['upgrade', 'settler', 'celebration', 'quest']),
+  type: z.enum(['upgrade', 'settler', 'celebration', 'quest', 'trade']),
   // TraviSim name, like "wood_2", "main_building" or "warehouse_2"
   name: z.string().optional(),
   pf: buildingIdSchema.optional(),
@@ -32,6 +35,8 @@ export const buildOrderEntrySchema = z.looseObject({
   site: z.int().nullable().optional(),
   // Quests: Pillage First quest id, like "oneOf-WOODCUTTER-1"
   quest: z.string().optional(),
+  // NPC trades (travisim-build-order/3): the resource bought
+  buy: z.enum(['wood', 'clay', 'iron', 'crop']).optional(),
 });
 
 export type BuildOrderEntry = z.infer<typeof buildOrderEntrySchema>;
@@ -40,6 +45,8 @@ export type BuildOrderImportResult = {
   scheduled: number;
   // quest reward claims waiting for their turn
   quests: number;
+  // NPC trades waiting for their turn
+  trades: number;
   // already-built: Pillage First already has this level (its villages start
   // with some buildings); unsupported: settlers and celebrations, for now
   skipped: {
@@ -81,6 +88,7 @@ export const importBuildOrder = (
   const result: BuildOrderImportResult = {
     scheduled: 0,
     quests: 0,
+    trades: 0,
     skipped: [],
     stoppedAt: null,
   };
@@ -172,6 +180,21 @@ export const importBuildOrder = (
       continue;
     }
 
+    if (order.type === 'trade' && order.buy !== undefined) {
+      // Made once the upgrades before it have started and no build runs
+      addBuildOrderTrade(database, {
+        villageId,
+        orderIndex: index,
+        buy: order.buy === 'crop' ? 'wheat' : order.buy,
+        afterStarted: result.scheduled,
+      });
+      result.trades += 1;
+      // A trade before any build is running is made right away, before the
+      // next upgrade is queued (and maybe started)
+      makeDueBuildOrderTrades(database, createEvents, villageId, importedAt);
+      continue;
+    }
+
     if (order.type !== 'upgrade') {
       result.skipped.push({
         index,
@@ -251,6 +274,7 @@ export const importBuildOrder = (
 
   // Quests the sim claimed at the start (or after upgrades that already began)
   claimDueBuildOrderQuests(database, villageId, importedAt);
+  makeDueBuildOrderTrades(database, createEvents, villageId, importedAt);
 
   return result;
 };
