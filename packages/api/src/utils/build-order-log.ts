@@ -396,6 +396,18 @@ export const makeDueBuildOrderTrades = (
   if (!tableExists(database, 'build_order_trades')) {
     return;
   }
+  if (
+    tableExists(database, 'build_order_actions') &&
+    database.selectValue({
+      sql: 'SELECT COUNT(*) FROM build_order_actions WHERE village_id = $village_id;',
+      bind: { $village_id: villageId },
+      schema: z.number(),
+    })! > 0
+  ) {
+    // A file with military actions: its trades run in file order with them
+    // (makeDueBuildOrderActions), not only while the build slot is free
+    return;
+  }
 
   const running = database.selectValue({
     sql: `
@@ -435,48 +447,71 @@ export const makeDueBuildOrderTrades = (
     }),
   });
 
-  for (const { id, sell, buy, give } of due) {
-    const trade = { sell, buy, give };
-    const preview = previewNpcTrade(database, villageId, trade, timestamp);
-    if (preview.marketplaceLevel > 0 && preview.freeMerchants < 1) {
-      // Merchants still away: try again at the next check
+  for (const row of due) {
+    if (
+      runBuildOrderTrade(database, createEvents, villageId, row, timestamp) ===
+      'wait'
+    ) {
       return;
     }
-    const snapshot = takeResourceSnapshot(database, villageId, timestamp);
-    const plan = executeNpcTrade(
-      database,
-      createEvents,
-      villageId,
-      trade,
-      timestamp,
-    );
-
-    const [wood, clay, iron, wheat] = snapshot.resources;
-    const [woodP, clayP, ironP, wheatP] = snapshot.production;
-    database.exec({
-      sql: `
-        UPDATE build_order_trades
-        SET done_at = $done_at, received = $received,
-          wood = $wood, clay = $clay, iron = $iron, wheat = $wheat,
-          wood_production = $wood_p, clay_production = $clay_p,
-          iron_production = $iron_p, wheat_production = $wheat_p
-        WHERE id = $id;
-      `,
-      bind: {
-        $id: id,
-        $done_at: timestamp,
-        $received: plan?.received ?? 0,
-        $wood: Math.floor(wood),
-        $clay: Math.floor(clay),
-        $iron: Math.floor(iron),
-        $wheat: Math.floor(wheat),
-        $wood_p: woodP,
-        $clay_p: clayP,
-        $iron_p: ironP,
-        $wheat_p: wheatP,
-      },
-    });
   }
+};
+
+// One NPC trade of the build order: 'wait' if the merchants are still away,
+// otherwise it is made (or buys nothing) and marked done.
+export const runBuildOrderTrade = (
+  database: DbFacade,
+  createEvents: CreateEvents,
+  villageId: number,
+  {
+    id,
+    sell,
+    buy,
+    give,
+  }: { id: number; sell: Resource; buy: Resource; give: number },
+  timestamp: number,
+): 'done' | 'wait' => {
+  const trade = { sell, buy, give };
+  const preview = previewNpcTrade(database, villageId, trade, timestamp);
+  if (preview.marketplaceLevel > 0 && preview.freeMerchants < 1) {
+    // Merchants still away: try again at the next check
+    return 'wait';
+  }
+  const snapshot = takeResourceSnapshot(database, villageId, timestamp);
+  const plan = executeNpcTrade(
+    database,
+    createEvents,
+    villageId,
+    trade,
+    timestamp,
+  );
+
+  const [wood, clay, iron, wheat] = snapshot.resources;
+  const [woodP, clayP, ironP, wheatP] = snapshot.production;
+  database.exec({
+    sql: `
+      UPDATE build_order_trades
+      SET done_at = $done_at, received = $received,
+        wood = $wood, clay = $clay, iron = $iron, wheat = $wheat,
+        wood_production = $wood_p, clay_production = $clay_p,
+        iron_production = $iron_p, wheat_production = $wheat_p
+      WHERE id = $id;
+    `,
+    bind: {
+      $id: id,
+      $done_at: timestamp,
+      $received: plan?.received ?? 0,
+      $wood: Math.floor(wood),
+      $clay: Math.floor(clay),
+      $iron: Math.floor(iron),
+      $wheat: Math.floor(wheat),
+      $wood_p: woodP,
+      $clay_p: clayP,
+      $iron_p: ironP,
+      $wheat_p: wheatP,
+    },
+  });
+  return 'done';
 };
 
 const logRowSchema = z.strictObject({

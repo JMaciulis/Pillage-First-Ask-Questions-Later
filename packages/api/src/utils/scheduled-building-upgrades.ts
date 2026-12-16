@@ -26,6 +26,7 @@ import {
   areWorkerNotificationsEnabled,
   postWorkerMessage,
 } from '../worker/notification-port';
+import { isNextUpgradeHeldByActions } from './build-order-actions';
 import {
   claimDueBuildOrderQuests,
   logBuildOrderStart,
@@ -445,6 +446,14 @@ export const promoteNextScheduledBuildingUpgrade = (
   buildingFieldId?: BuildingField['id'],
 ): void => {
   while (true) {
+    // Local testing (fork): an imported build order's earlier actions go first
+    if (
+      isWaitingBuildingQueueEnabled(database) &&
+      isNextUpgradeHeldByActions(database, villageId)
+    ) {
+      return;
+    }
+
     const scheduledUpgrade = selectNextScheduledBuildingUpgrade(
       database,
       villageId,

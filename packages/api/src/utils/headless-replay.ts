@@ -118,8 +118,21 @@ export const replayHeadless = async ({
       schema: z.number(),
     })!;
 
+    // What the village looks like at the end, to see where a replay got stuck
+    const buildings = database.selectObjects({
+      sql: `
+        SELECT bi.building AS buildingId, bf.level FROM building_fields bf
+        JOIN building_ids bi ON bi.id = bf.building_id
+        WHERE bf.village_id = $village_id AND bf.level > 0
+        ORDER BY bf.field_id;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.strictObject({ buildingId: z.string(), level: z.number() }),
+    });
+
     return {
       import: result,
+      buildings,
       eventsResolved: resolved,
       days,
       raids: raids.map((r) => ({ ...r, day: (r.timestamp - start) / DAY_MS })),

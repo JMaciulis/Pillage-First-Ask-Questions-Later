@@ -91,6 +91,42 @@ describe('TraviSim actions import (local testing)', () => {
     });
   });
 
+  test('an upgrade after a waiting action waits for it, like in the sim', async () => {
+    using database = await prepareTestDatabase();
+    setTestBuildingLevel(database, villageId, 'BARRACKS', 1);
+    setResources(database, 5000);
+    const level = database.selectValue({
+      sql: `
+        SELECT bf.level FROM building_fields bf
+        JOIN building_ids bi ON bi.id = bf.building_id
+        WHERE bf.village_id = $village_id AND bi.building = 'CLAY_PIT'
+        ORDER BY bf.field_id LIMIT 1;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.number(),
+    })!;
+
+    runImport(database, {
+      seed: '23223ca711',
+      orders: [
+        // 100 Phalanxes cost far more than the village has
+        { type: 'train', pfUnit: 'PHALANX', count: 100, tick: 0 },
+        {
+          type: 'upgrade',
+          name: 'clay_1',
+          pf: 'CLAY_PIT',
+          nth: 1,
+          level: level + 1,
+        },
+      ],
+    });
+
+    // The building queue would afford the clay pit, but the training comes first
+    expect(eventCount(database, 'buildingLevelChange')).toBe(0);
+    const [train] = getBuildOrderActions(database, villageId);
+    expect(train.lastError).toBe('Not enough resources');
+  });
+
   test('raids need a world with the same seed', async () => {
     using database = await prepareTestDatabase();
     const result = runImport(database, {

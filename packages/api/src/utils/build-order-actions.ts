@@ -10,9 +10,14 @@
 
 import { z } from 'zod';
 import { getUnitDefinition } from '@pillage-first/game-assets/utils/units';
+import {
+  type Resource,
+  resourceSchema,
+} from '@pillage-first/types/models/resource';
 import { type UnitId, unitIdSchema } from '@pillage-first/types/models/unit';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
 import type { CreateEvents } from '../http/events/resolver';
+import { runBuildOrderTrade } from './build-order-log';
 import { getVillageTileId } from './village';
 
 export const BUILD_ORDER_ACTION_TYPES = [
@@ -290,42 +295,120 @@ export const makeDueBuildOrderActions = (
       })!
     : 0;
 
-  const open = database.selectObjects({
-    sql: `
-      SELECT id, type, data, after_started
-      FROM build_order_actions
-      WHERE village_id = $village_id AND done_at IS NULL
-      ORDER BY order_index;
-    `,
-    bind: { $village_id: villageId },
-    schema: z.strictObject({
-      id: z.number(),
-      type: z.enum(BUILD_ORDER_ACTION_TYPES),
-      data: z.string(),
-      after_started: z.number(),
-    }),
-  });
+  type OpenEntry =
+    | {
+        kind: 'action';
+        id: number;
+        orderIndex: number;
+        type: BuildOrderActionType;
+        data: string;
+        afterStarted: number;
+      }
+    | {
+        kind: 'trade';
+        id: number;
+        orderIndex: number;
+        sell: Resource;
+        buy: Resource;
+        give: number;
+        afterStarted: number;
+      };
 
-  for (const action of open) {
-    if (action.after_started > startedCount) {
+  const open: OpenEntry[] = database
+    .selectObjects({
+      sql: `
+        SELECT id, order_index, type, data, after_started
+        FROM build_order_actions
+        WHERE village_id = $village_id AND done_at IS NULL
+        ORDER BY order_index;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.strictObject({
+        id: z.number(),
+        order_index: z.number(),
+        type: z.enum(BUILD_ORDER_ACTION_TYPES),
+        data: z.string(),
+        after_started: z.number(),
+      }),
+    })
+    .map((row) => ({
+      kind: 'action' as const,
+      id: row.id,
+      orderIndex: row.order_index,
+      type: row.type,
+      data: row.data,
+      afterStarted: row.after_started,
+    }));
+
+  // The file's NPC trades run in the same order (it has actions, so
+  // makeDueBuildOrderTrades leaves them to us)
+  if (tableExists(database, 'build_order_trades')) {
+    const trades = database.selectObjects({
+      sql: `
+        SELECT id, order_index, sell, buy, give, after_started
+        FROM build_order_trades
+        WHERE village_id = $village_id AND done_at IS NULL
+        ORDER BY order_index;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.strictObject({
+        id: z.number(),
+        order_index: z.number(),
+        sell: resourceSchema,
+        buy: resourceSchema,
+        give: z.number(),
+        after_started: z.number(),
+      }),
+    });
+    for (const row of trades) {
+      open.push({
+        kind: 'trade',
+        id: row.id,
+        orderIndex: row.order_index,
+        sell: row.sell,
+        buy: row.buy,
+        give: row.give,
+        afterStarted: row.after_started,
+      });
+    }
+    open.sort((x, y) => x.orderIndex - y.orderIndex);
+  }
+
+  for (const entry of open) {
+    if (entry.afterStarted > startedCount) {
       // Upgrades before it haven't started yet: a build start checks again
       scheduleCheck(database, createEvents, villageId, timestamp);
       return;
+    }
+    if (entry.kind === 'trade') {
+      if (
+        runBuildOrderTrade(
+          database,
+          createEvents,
+          villageId,
+          entry,
+          timestamp,
+        ) === 'wait'
+      ) {
+        scheduleCheck(database, createEvents, villageId, timestamp);
+        return;
+      }
+      continue;
     }
     try {
       runAction(
         database,
         createEvents,
         villageId,
-        action.type,
-        actionDataSchema.parse(JSON.parse(action.data)),
+        entry.type,
+        actionDataSchema.parse(JSON.parse(entry.data)),
         timestamp,
       );
     } catch (error) {
       database.exec({
         sql: 'UPDATE build_order_actions SET last_error = $error WHERE id = $id;',
         bind: {
-          $id: action.id,
+          $id: entry.id,
           $error: error instanceof Error ? error.message : String(error),
         },
       });
@@ -334,9 +417,59 @@ export const makeDueBuildOrderActions = (
     }
     database.exec({
       sql: 'UPDATE build_order_actions SET done_at = $done_at, last_error = NULL WHERE id = $id;',
-      bind: { $id: action.id, $done_at: timestamp },
+      bind: { $id: entry.id, $done_at: timestamp },
     });
   }
+};
+
+// True while an action or trade that comes before the next waiting upgrade in
+// the imported file is still open: the upgrade waits for it, like in the sim
+// (otherwise the building queue spends what the action was waiting for).
+export const isNextUpgradeHeldByActions = (
+  database: DbFacade,
+  villageId: number,
+): boolean => {
+  if (!tableExists(database, 'build_order_actions')) {
+    return false;
+  }
+  const startedCount = tableExists(database, 'build_order_log')
+    ? database.selectValue({
+        sql: 'SELECT COUNT(*) FROM build_order_log WHERE village_id = $village_id;',
+        bind: { $village_id: villageId },
+        schema: z.number(),
+      })!
+    : 0;
+  const actions = database.selectValue({
+    sql: `
+      SELECT COUNT(*) FROM build_order_actions
+      WHERE village_id = $village_id AND done_at IS NULL AND after_started <= $started;
+    `,
+    bind: { $village_id: villageId, $started: startedCount },
+    schema: z.number(),
+  })!;
+  if (actions > 0) {
+    return true;
+  }
+  if (!tableExists(database, 'build_order_trades')) {
+    return false;
+  }
+  const hasActions =
+    database.selectValue({
+      sql: 'SELECT COUNT(*) FROM build_order_actions WHERE village_id = $village_id;',
+      bind: { $village_id: villageId },
+      schema: z.number(),
+    })! > 0;
+  return (
+    hasActions &&
+    database.selectValue({
+      sql: `
+        SELECT COUNT(*) FROM build_order_trades
+        WHERE village_id = $village_id AND done_at IS NULL AND after_started <= $started;
+      `,
+      bind: { $village_id: villageId, $started: startedCount },
+      schema: z.number(),
+    })! > 0
+  );
 };
 
 export const buildOrderActionRowSchema = z.strictObject({

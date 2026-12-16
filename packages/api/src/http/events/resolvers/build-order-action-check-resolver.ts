@@ -1,5 +1,7 @@
+import { z } from 'zod';
 import type { GameEvent } from '@pillage-first/types/models/game-event';
 import { makeDueBuildOrderActions } from '../../../utils/build-order-actions';
+import { promoteNextScheduledBuildingUpgrade } from '../../../utils/scheduled-building-upgrades';
 import { defineEventResolver, type Resolver } from '../resolver';
 
 // Local testing (fork): try the waiting TraviSim actions again. If one still
@@ -13,6 +15,26 @@ const resolveBuildOrderActionCheck: Resolver<
     event.villageId,
     event.resolvesAt,
   );
+  // Upgrades that waited for those actions can start now, if nothing is
+  // being built (a finishing build promotes the next one itself)
+  const building = database.selectValue({
+    sql: `
+      SELECT COUNT(*) FROM events
+      WHERE village_id = $village_id
+        AND type = 'buildingLevelChange'
+        AND starts_at + duration > $timestamp;
+    `,
+    bind: { $village_id: event.villageId, $timestamp: event.resolvesAt },
+    schema: z.number(),
+  })!;
+  if (building === 0) {
+    promoteNextScheduledBuildingUpgrade(
+      createEvents,
+      database,
+      event.villageId,
+      event.resolvesAt,
+    );
+  }
 
   return {
     affectedVillageIds: [event.villageId],
