@@ -278,6 +278,15 @@ export const cachesToClearOnResolve: Handlers = {
       ]),
     ];
   },
+  // Local testing (fork): NPC trade merchants are back
+  npcTrade: ({ affectedVillageIds }) => {
+    return [
+      [currentVillageCacheKey],
+      ...affectedVillageIds.flatMap((villageId) => [
+        [eventsCacheKey, 'npcTrade', villageId],
+      ]),
+    ];
+  },
   scheduledBuildingUpgradeWait: ({ affectedVillageIds }) => {
     return [
       [currentVillageCacheKey],

@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { PLAYER_ID } from '@pillage-first/game-assets/player';
 import { questIdSchema } from '@pillage-first/types/models/quest';
+import {
+  type Resource,
+  resourceSchema,
+} from '@pillage-first/types/models/resource';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
+import type { CreateEvents } from '../http/events/resolver';
+import { executeNpcTrade, previewNpcTrade } from './npc-trade';
 import { collectQuestReward } from './quest-collection';
 import { calculateResourceSiteResourcesAt } from './resource-site';
 import { getVillageTileId } from './village';
@@ -61,6 +67,31 @@ export const ensureBuildOrderTables = (database: DbFacade): void => {
     `,
   });
 
+  // NPC trades from the build order (travisim-build-order/3)
+  database.exec({
+    sql: `
+      CREATE TABLE IF NOT EXISTS build_order_trades (
+        id INTEGER PRIMARY KEY,
+        village_id INTEGER NOT NULL,
+        order_index INTEGER NOT NULL,
+        sell TEXT NOT NULL,
+        buy TEXT NOT NULL,
+        give INTEGER NOT NULL,
+        after_started INTEGER NOT NULL,
+        done_at INTEGER,
+        received INTEGER,
+        wood INTEGER,
+        clay INTEGER,
+        iron INTEGER,
+        wheat INTEGER,
+        wood_production REAL,
+        clay_production REAL,
+        iron_production REAL,
+        wheat_production REAL
+      );
+    `,
+  });
+
   // Added later: the building type, so buildings still match after they are
   // moved to another site (village layout rearranging changes the field id)
   const hasBuildingId =
@@ -98,6 +129,10 @@ export const saveBuildOrderImport = (
   });
   database.exec({
     sql: 'DELETE FROM build_order_quests WHERE village_id = $village_id;',
+    bind: { $village_id: villageId },
+  });
+  database.exec({
+    sql: 'DELETE FROM build_order_trades WHERE village_id = $village_id;',
     bind: { $village_id: villageId },
   });
   database.exec({
@@ -317,6 +352,133 @@ export const claimDueBuildOrderQuests = (
   }
 };
 
+// An NPC trade waits, like a quest claim, until every upgrade before it in the
+// build order has started, and also until no build is running: the sim trades
+// when it picks its next order, which is when the build slot is free.
+export const addBuildOrderTrade = (
+  database: DbFacade,
+  args: {
+    villageId: number;
+    orderIndex: number;
+    sell: Resource;
+    buy: Resource;
+    give: number;
+    afterStarted: number;
+  },
+): void => {
+  database.exec({
+    sql: `
+      INSERT INTO build_order_trades (village_id, order_index, sell, buy, give, after_started)
+      VALUES ($village_id, $order_index, $sell, $buy, $give, $after_started);
+    `,
+    bind: {
+      $village_id: args.villageId,
+      $order_index: args.orderIndex,
+      $sell: args.sell,
+      $buy: args.buy,
+      $give: args.give,
+      $after_started: args.afterStarted,
+    },
+  });
+};
+
+// Make the build order's NPC trades that are due, in order. Each sells the
+// file's amount, or less if Pillage First has fewer free merchants, less stock
+// or less room (utils/npc-trade.ts). A trade that buys nothing is marked done
+// with 0 received; with no free merchant it waits for the next check. Called when a build finishes and when
+// a waiting queue entry re-checks, before the next upgrade starts.
+export const makeDueBuildOrderTrades = (
+  database: DbFacade,
+  createEvents: CreateEvents,
+  villageId: number,
+  timestamp: number,
+): void => {
+  if (!tableExists(database, 'build_order_trades')) {
+    return;
+  }
+
+  const running = database.selectValue({
+    sql: `
+      SELECT COUNT(*) FROM events
+      WHERE village_id = $village_id
+        AND type = 'buildingLevelChange'
+        AND starts_at + duration > $timestamp;
+    `,
+    bind: { $village_id: villageId, $timestamp: timestamp },
+    schema: z.number(),
+  })!;
+  if (running > 0) {
+    return;
+  }
+
+  const startedCount = database.selectValue({
+    sql: 'SELECT COUNT(*) FROM build_order_log WHERE village_id = $village_id;',
+    bind: { $village_id: villageId },
+    schema: z.number(),
+  })!;
+
+  const due = database.selectObjects({
+    sql: `
+      SELECT id, sell, buy, give
+      FROM build_order_trades
+      WHERE village_id = $village_id
+        AND done_at IS NULL
+        AND after_started <= $started
+      ORDER BY order_index;
+    `,
+    bind: { $village_id: villageId, $started: startedCount },
+    schema: z.strictObject({
+      id: z.number(),
+      sell: resourceSchema,
+      buy: resourceSchema,
+      give: z.number(),
+    }),
+  });
+
+  for (const { id, sell, buy, give } of due) {
+    const trade = { sell, buy, give };
+    const preview = previewNpcTrade(database, villageId, trade, timestamp);
+    if (preview.marketplaceLevel > 0 && preview.freeMerchants < 1) {
+      // Merchants still away: try again at the next check
+      return;
+    }
+    const snapshot = takeResourceSnapshot(database, villageId, timestamp);
+    const plan = executeNpcTrade(
+      database,
+      createEvents,
+      villageId,
+      trade,
+      timestamp,
+    );
+
+    const [wood, clay, iron, wheat] = snapshot.resources;
+    const [woodP, clayP, ironP, wheatP] = snapshot.production;
+    database.exec({
+      sql: `
+        UPDATE build_order_trades
+        SET done_at = $done_at, received = $received,
+          wood = $wood, clay = $clay, iron = $iron, wheat = $wheat,
+          wood_production = $wood_p, clay_production = $clay_p,
+          iron_production = $iron_p, wheat_production = $wheat_p
+        WHERE id = $id;
+      `,
+      bind: {
+        $id: id,
+        $done_at: timestamp,
+        $received: plan?.received ?? 0,
+        $wood: Math.floor(wood),
+        $clay: Math.floor(clay),
+        $iron: Math.floor(iron),
+        $wheat: Math.floor(wheat),
+        $wood_p: woodP,
+        $clay_p: clayP,
+        $iron_p: ironP,
+        $wheat_p: wheatP,
+      },
+    });
+  }
+};
+
 const logRowSchema = z.strictObject({
   building_id: z.string().nullable(),
   building_field_id: z.number(),
@@ -375,6 +537,10 @@ const importedOrderSchema = z.looseObject({
   level: z.number().optional(),
   nth: z.number().optional(),
   quest: z.string().optional(),
+  sell: z.string().optional(),
+  buy: z.string().optional(),
+  give: z.number().optional(),
+  get: z.number().optional(),
   day: z.number().optional(),
   buildMinutes: z.number().optional(),
   fieldId: z.number().nullable().optional(),
@@ -472,6 +638,33 @@ export const getBuildOrderComparison = (
     : [];
   const questByIndex = new Map(questRows.map((row) => [row.order_index, row]));
 
+  const tradeRows = tableExists(database, 'build_order_trades')
+    ? database.selectObjects({
+        sql: `
+          SELECT order_index, done_at AS claimed_at, wood, clay, iron, wheat,
+            wood_production, clay_production, iron_production, wheat_production
+          FROM build_order_trades
+          WHERE village_id = $village_id AND done_at IS NOT NULL;
+        `,
+        bind: { $village_id: villageId },
+        schema: z.strictObject({
+          order_index: z.number(),
+          claimed_at: z.number(),
+          wood: z.number(),
+          clay: z.number(),
+          iron: z.number(),
+          wheat: z.number(),
+          wood_production: z.number(),
+          clay_production: z.number(),
+          iron_production: z.number(),
+          wheat_production: z.number(),
+        }),
+      })
+    : [];
+  for (const row of tradeRows) {
+    questByIndex.set(row.order_index, row);
+  }
+
   const rows = orders.map((order, index) => {
     const sim =
       order.day === undefined
@@ -488,11 +681,16 @@ export const getBuildOrderComparison = (
           };
 
     const quest = questByIndex.get(index);
-    if (order.type === 'quest') {
+    if (order.type === 'quest' || order.type === 'trade') {
       return {
         index,
         type: order.type,
-        name: typeof order.quest === 'string' ? order.quest : null,
+        name:
+          order.type === 'trade'
+            ? `${order.sell ?? '?'} ${order.give ?? '?'} → ${order.buy ?? '?'} ${order.get ?? '?'}`
+            : typeof order.quest === 'string'
+              ? order.quest
+              : null,
         pf: null,
         level: null,
         sim,

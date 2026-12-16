@@ -122,7 +122,9 @@ export const SimComparison = () => {
                       ? `${row.name ?? row.pf} → ${row.level}`
                       : row.type === 'quest'
                         ? `${t('Quest reward')}: ${row.name}`
-                        : row.type}
+                        : row.type === 'trade'
+                          ? `${t('NPC trade')}: ${row.name}`
+                          : row.type}
                   </td>
                   <td className="pr-2 whitespace-nowrap">
                     {sim ? formatDay(sim.day) : '–'} /{' '}

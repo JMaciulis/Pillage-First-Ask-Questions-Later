@@ -78,8 +78,10 @@ import {
 import {
   createTradeRoute,
   deleteTradeRoute,
+  getNpcTradePreview,
   listTradeRoutes,
   setTradeRoutePaused,
+  tradeWithNpc,
   transferResources,
   updateTradeRoute,
 } from './controllers/marketplace-controllers';
@@ -273,6 +275,8 @@ export const apiRoutes = [
   createRoute(cancelScheduledBuildingUpgrade),
   createRoute(getResearchedUnits),
   createRoute(transferResources),
+  createRoute(getNpcTradePreview),
+  createRoute(tradeWithNpc),
   createRoute(createTradeRoute),
   createRoute(updateTradeRoute),
   createRoute(listTradeRoutes),

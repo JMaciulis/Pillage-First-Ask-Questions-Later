@@ -21,8 +21,10 @@ import { selectTribeByVillageId } from '../../../queries/village-queries';
 import {
   createTradeRoute,
   deleteTradeRoute,
+  getNpcTradePreview,
   listTradeRoutes,
   setTradeRoutePaused,
+  tradeWithNpc,
   transferResources,
   updateTradeRoute,
 } from '../marketplace-controllers';
@@ -1520,5 +1522,120 @@ describe('marketplace-controllers', () => {
 
     expect(list()).toStrictEqual([]);
     expect(eventCount()).toBe(0);
+  });
+});
+
+describe('npc trade (local testing)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('sells one resource for another instantly and keeps the merchants busy', async () => {
+    using database = await prepareTestDatabase();
+
+    database.exec({ sql: 'DELETE FROM events;' });
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+
+    const village = getPlayerVillage(database);
+    setTestBuildingLevel(database, village.id, 'MARKETPLACE', 3, 32);
+    setTestVillageResources(
+      database,
+      village.tileId,
+      // below the 800 a village without a warehouse holds
+      { wood: 790, clay: 100, iron: 100, wheat: 100 },
+      NOW,
+    );
+    const trade = { sell: 'wood', buy: 'iron', give: 400 } as const;
+
+    const preview = getNpcTradePreview(
+      database,
+      createControllerArgs<'/villages/:villageId/npc-trade'>({
+        path: { villageId: village.id },
+        query: trade,
+      }),
+    ) as { freeMerchants: number; rate: number; plan: unknown };
+    expect(preview.freeMerchants).toBe(3);
+    const received = Math.floor((400 * 100) / preview.rate);
+
+    const plan = tradeWithNpc(
+      database,
+      createControllerArgs<'/villages/:villageId/npc-trade', 'post'>({
+        path: { villageId: village.id },
+        body: trade,
+      }),
+    );
+
+    expect(plan).toStrictEqual(preview.plan);
+    expect(plan).toStrictEqual({
+      sell: 'wood',
+      buy: 'iron',
+      given: 400,
+      received,
+      merchantAmount: Math.ceil(
+        400 / merchantsMap.get(village.tribe)!.merchantCapacity,
+      ),
+    });
+    expect(getVillageResources(database, village.tileId)).toStrictEqual({
+      wood: 390,
+      clay: 100,
+      iron: 100 + received,
+      wheat: 100,
+    });
+
+    const event = database.selectObject({
+      sql: `
+        SELECT starts_at, duration, JSON_EXTRACT(meta, '$.merchantAmount') AS merchants
+        FROM events WHERE type = 'npcTrade';
+      `,
+      schema: z.strictObject({
+        starts_at: z.number(),
+        duration: z.number(),
+        merchants: z.number(),
+      }),
+    })!;
+    const speed = database.selectValue({
+      sql: 'SELECT speed FROM servers LIMIT 1;',
+      schema: z.number(),
+    })!;
+    expect(event).toStrictEqual({
+      starts_at: NOW,
+      duration: Math.ceil(7_200_000 / speed),
+      merchants: 1,
+    });
+
+    const after = getNpcTradePreview(
+      database,
+      createControllerArgs<'/villages/:villageId/npc-trade'>({
+        path: { villageId: village.id },
+        query: { sell: 'wood', buy: 'clay', give: 100 },
+      }),
+    ) as { freeMerchants: number };
+    expect(after.freeMerchants).toBe(2);
+  });
+
+  test('without a marketplace nothing is traded', async () => {
+    using database = await prepareTestDatabase();
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+
+    const village = getPlayerVillage(database);
+    database.exec({
+      sql: `
+        DELETE FROM building_fields
+        WHERE village_id = $village_id
+          AND building_id = (SELECT id FROM building_ids WHERE building = 'MARKETPLACE');
+      `,
+      bind: { $village_id: village.id },
+    });
+
+    const plan = tradeWithNpc(
+      database,
+      createControllerArgs<'/villages/:villageId/npc-trade', 'post'>({
+        path: { villageId: village.id },
+        body: { sell: 'wood', buy: 'iron', give: 100 },
+      }),
+    );
+    expect(plan).toBeNull();
   });
 });

@@ -10,6 +10,8 @@ export const useMarketplaceMerchants = () => {
   const { currentVillage } = useCurrentVillage();
   const { eventsByType: resourceTransferEvents } =
     useEventsByType('resourceTransfer');
+  // Local testing (fork): merchants busy after an NPC trade
+  const { eventsByType: npcTradeEvents } = useEventsByType('npcTrade');
   const tribe = useTribe();
   const { total: merchantCapacity } = useComputedEffect('merchantCapacity');
   const merchant = useMemo(() => {
@@ -25,7 +27,7 @@ export const useMarketplaceMerchants = () => {
 
   let usedMerchantAmount = 0;
 
-  for (const event of resourceTransferEvents) {
+  for (const event of [...resourceTransferEvents, ...npcTradeEvents]) {
     if (event.villageId !== currentVillage.id) {
       continue;
     }

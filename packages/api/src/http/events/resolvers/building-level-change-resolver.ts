@@ -1,6 +1,9 @@
 import { getBuildingDefinition } from '@pillage-first/game-assets/utils/buildings';
 import type { GameEvent } from '@pillage-first/types/models/game-event';
-import { claimDueBuildOrderQuests } from '../../../utils/build-order-log';
+import {
+  claimDueBuildOrderQuests,
+  makeDueBuildOrderTrades,
+} from '../../../utils/build-order-log';
 import {
   applyBuildingLevelChange,
   getBuildingChangeDuration,
@@ -40,6 +43,8 @@ const resolveBuildingLevelChange: Resolver<GameEvent<'buildingLevelChange'>> = (
     // Local testing (fork): quest rewards of an imported build order that the
     // sim claimed when a build finished
     claimDueBuildOrderQuests(database, villageId, resolvesAt);
+    // and its NPC trades, made when the build slot is free again
+    makeDueBuildOrderTrades(database, createEvents, villageId, resolvesAt);
 
     promoteNextScheduledBuildingUpgrade(
       createEvents,

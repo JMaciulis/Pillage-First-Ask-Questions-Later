@@ -53,6 +53,7 @@ type ImportBuildOrderArgs = {
 export type ImportBuildOrderResult = {
   scheduled: number;
   quests: number;
+  trades: number;
   skipped: {
     index: number;
     kind: 'already-built' | 'unsupported';

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '@pillage-first/utils/format';
 import { Bookmark } from 'app/(game)/(village-slug)/(village)/(...building-field-id)/components/building-tabs/bookmark';
+import { NpcTrade } from 'app/(game)/(village-slug)/(village)/(...building-field-id)/components/building-tabs/marketplace/components/npc-trade';
 import { useMarketplaceMerchants } from 'app/(game)/(village-slug)/(village)/(...building-field-id)/components/building-tabs/marketplace/hooks/use-marketplace-merchants';
 import {
   Section,
@@ -40,6 +41,9 @@ export const MarketplaceMerchants = () => {
         <Text className="font-medium">
           {t('Total available capacity')}: {formatNumber(totalCapacity)}
         </Text>
+      </SectionContent>
+      <SectionContent>
+        <NpcTrade />
       </SectionContent>
       <SectionContent>
         <MerchantMovementTable />
