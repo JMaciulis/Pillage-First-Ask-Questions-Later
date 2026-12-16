@@ -7,7 +7,7 @@ import {
 import type { DbFacade } from '@pillage-first/utils/facades/database';
 import { createControllerArgs } from '../../http/controllers/__tests__/utils/controller-args';
 import { importVillageBuildOrder } from '../../http/controllers/developer-tools-controllers';
-import { getBuildOrderActions } from '../build-order-actions';
+import { getActionQueue, getBuildOrderActions } from '../build-order-actions';
 import { isTravisimCombatEnabled } from '../travisim-combat';
 
 const villageId = 1;
@@ -59,6 +59,7 @@ describe('TraviSim actions import (local testing)', () => {
         {
           type: 'raid',
           tile: target,
+          name: 'Farm',
           troops: { PHALANX: 5 },
           tick: 40,
         },
@@ -76,6 +77,18 @@ describe('TraviSim actions import (local testing)', () => {
     expect(train.doneAt).not.toBeNull();
     expect(raid.doneAt).toBeNull();
     expect(raid.lastError).toBe('waiting for 5 PHALANX at home');
+
+    // The action queue shows what still waits
+    const queue = getActionQueue(database, villageId, 30);
+    expect(queue.total).toBe(1);
+    expect(queue.entries[0]).toMatchObject({
+      type: 'raid',
+      unitId: 'PHALANX',
+      count: 5,
+      targetName: 'Farm',
+      simTick: 40,
+      lastError: 'waiting for 5 PHALANX at home',
+    });
   });
 
   test('raids need a world with the same seed', async () => {

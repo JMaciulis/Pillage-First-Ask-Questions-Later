@@ -4,6 +4,8 @@ import { prepareTestDatabase } from '@pillage-first/api/testing';
 import { createTroopMovementRaidEventMock } from '@pillage-first/mocks/event';
 import type { GameEvent } from '@pillage-first/types/models/game-event';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
+import { createControllerArgs } from '../../http/controllers/__tests__/utils/controller-args';
+import { getVillageRaidedTotal } from '../../http/controllers/village-controllers';
 import { raidMovementResolver } from '../../http/events/resolvers/troop-movement-raid-resolver';
 import { createEvents } from '../create-event';
 import { setTravisimCombatEnabled } from '../travisim-combat';
@@ -121,6 +123,13 @@ describe('TraviSim combat (local testing)', () => {
       attacker_points: 1800,
       defender_points: 625,
     });
+
+    // The top bar's raided total adds up the raid reports
+    const raided = getVillageRaidedTotal(
+      database,
+      createControllerArgs({ path: { villageId: 1 } }),
+    ) as { raids: number; total: number };
+    expect(raided).toMatchObject({ raids: 1, total: loot });
   });
 
   test('a hopeless raid sends nobody home', async () => {

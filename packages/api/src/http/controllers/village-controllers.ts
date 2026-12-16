@@ -146,6 +146,62 @@ export const getVillageCulturePoints = createController(
   });
 });
 
+// Local testing (fork): everything this village's player has stolen in raids, from the battle
+// reports of raids sent from any of the player's villages (deleting reports lowers it).
+export const getVillageRaidedTotal = createController(
+  '/villages/:villageId/raided-total',
+  {
+    summary: 'Get the total loot of all raids sent by the village owner',
+    requestParams: {
+      path: z.strictObject({
+        villageId: z.coerce.number(),
+      }),
+    },
+    response: z.strictObject({
+      raids: z.number(),
+      loot: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+      total: z.number(),
+    }),
+  },
+)(({ database, path: { villageId } }) => {
+  const playerId = getVillagePlayerId(database, villageId);
+  const row = database.selectObject({
+    sql: `
+      SELECT
+        COUNT(*) AS raids,
+        COALESCE(SUM(br.loot_wood), 0) AS wood,
+        COALESCE(SUM(br.loot_clay), 0) AS clay,
+        COALESCE(SUM(br.loot_iron), 0) AS iron,
+        COALESCE(SUM(br.loot_wheat), 0) AS wheat
+      FROM
+        battle_reports br
+        JOIN villages v ON v.tile_id = br.origin_tile_id
+      WHERE
+        br.is_raid = 1
+        AND v.player_id = $player_id;
+    `,
+    bind: { $player_id: playerId },
+    schema: z.strictObject({
+      raids: z.number(),
+      wood: z.number(),
+      clay: z.number(),
+      iron: z.number(),
+      wheat: z.number(),
+    }),
+  })!;
+  const loot: [number, number, number, number] = [
+    row.wood,
+    row.clay,
+    row.iron,
+    row.wheat,
+  ];
+  return {
+    raids: row.raids,
+    loot,
+    total: row.wood + row.clay + row.iron + row.wheat,
+  };
+});
+
 export const rearrangeBuildingFields = createController(
   '/villages/:villageId/building-fields',
   'patch',

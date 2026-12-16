@@ -61,6 +61,7 @@ import { useHero } from 'app/(game)/(village-slug)/hooks/use-hero';
 import { useHeroAdventures } from 'app/(game)/(village-slug)/hooks/use-hero-adventures';
 import { usePlayerVillageListing } from 'app/(game)/(village-slug)/hooks/use-player-village-listing';
 import { usePreferences } from 'app/(game)/(village-slug)/hooks/use-preferences';
+import { useRaidedTotal } from 'app/(game)/(village-slug)/hooks/use-raided-total';
 import { useUnreadReportCount } from 'app/(game)/(village-slug)/hooks/use-unread-report-count';
 import { CurrentVillageBuildingQueueContextProvider } from 'app/(game)/(village-slug)/providers/current-village-building-queue-provider';
 import { CurrentVillageComputedEffectsContext } from 'app/(game)/(village-slug)/providers/current-village-computed-effects-context';
@@ -268,6 +269,22 @@ const DesktopCulturePointsProgress = () => {
         {formatNumber(Math.floor(availableCulturePoints))}/
         {formatNumber(nextRequirement)} · +{(dailyProduction / 24).toFixed(1)}/h
       </span>
+    </span>
+  );
+};
+
+// Local testing (fork): total resources raided so far, wood/clay/iron/crop in the tooltip
+const DesktopRaidedTotal = () => {
+  const { t } = useTranslation();
+  const { raids, loot, total } = useRaidedTotal();
+
+  return (
+    <span
+      title={`${t('Raided in total')}: ${loot.map((amount) => formatNumber(amount)).join(' / ')} (${formatNumber(raids)} ${t('raids')})`}
+      className="inline-flex items-center justify-center gap-1 rounded-sm border border-[#f1f1f1] dark:border-border p-1 my-1 text-xs tabular-nums whitespace-nowrap"
+    >
+      <span className="text-muted-foreground">{t('Raided')}</span>
+      <span className="text-foreground">{formatNumber(total)}</span>
     </span>
   );
 };
@@ -810,6 +827,9 @@ const TopNavigation = ({ onDeveloperToolsToggle }: TopNavigationProps) => {
               <DesktopPopulation />
               <Suspense fallback={null}>
                 <DesktopCulturePointsProgress />
+              </Suspense>
+              <Suspense fallback={null}>
+                <DesktopRaidedTotal />
               </Suspense>
             </div>
           </div>

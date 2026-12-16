@@ -2,6 +2,7 @@ import type { QueryKey } from '@tanstack/react-query';
 import type { EventApiNotificationEvent } from '@pillage-first/types/api-events';
 import type { GameEventType } from '@pillage-first/types/models/game-event';
 import {
+  actionQueueCacheKey,
   adventurePointsCacheKey,
   collectableQuestCountCacheKey,
   culturePointsCacheKey,
@@ -14,6 +15,7 @@ import {
   loyaltyCacheKey,
   occupiableOasisInRangeCacheKey,
   questsCacheKey,
+  raidedTotalCacheKey,
   reportListingsCacheKey,
   scheduledBuildingUpgradesCacheKey,
   sentReinforcementsCacheKey,
@@ -64,6 +66,7 @@ export const cachesToClearOnResolve: Handlers = {
       [culturePointsCacheKey],
       [currentVillageCacheKey],
       [effectsCacheKey],
+      [actionQueueCacheKey],
       ...(buildingId === 'RESIDENCE'
         ? affectedTileIds.map((tileId) => [loyaltyCacheKey, tileId])
         : []),
@@ -84,6 +87,7 @@ export const cachesToClearOnResolve: Handlers = {
       [culturePointsCacheKey],
       [currentVillageCacheKey],
       [effectsCacheKey],
+      [actionQueueCacheKey],
       ...(buildingId === 'RESIDENCE'
         ? affectedTileIds.map((tileId) => [loyaltyCacheKey, tileId])
         : []),
@@ -166,6 +170,8 @@ export const cachesToClearOnResolve: Handlers = {
     return [
       [currentVillageCacheKey],
       [reportListingsCacheKey],
+      [raidedTotalCacheKey],
+      [actionQueueCacheKey],
       [effectsCacheKey],
       [troopMovementsCacheKey],
       ...getVillageUnitCountQueryKeys(affectedVillageIds),
@@ -291,6 +297,7 @@ export const cachesToClearOnResolve: Handlers = {
   buildOrderActionCheck: ({ affectedVillageIds }) => {
     return [
       [currentVillageCacheKey],
+      [actionQueueCacheKey],
       ...affectedVillageIds.flatMap((villageId) => [
         [eventsCacheKey, 'troopTraining', villageId],
         [eventsCacheKey, 'unitResearch', villageId],

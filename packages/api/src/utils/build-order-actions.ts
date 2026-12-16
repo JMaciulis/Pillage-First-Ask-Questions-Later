@@ -100,6 +100,7 @@ const actionDataSchema = z.looseObject({
   tile: z.int().positive().optional(),
   what: z.enum(['resources', 'defences']).optional(),
   troops: troopsDataSchema.optional(),
+  name: z.string().optional(),
 });
 
 class Wait extends Error {}
@@ -361,4 +362,158 @@ export const getBuildOrderActions = (database: DbFacade, villageId: number) => {
     bind: { $village_id: villageId },
     schema: buildOrderActionRowSchema,
   });
+};
+
+// The imported build order's waiting actions (research, training, raids,
+// scouting, NPC trades and quest claims), in file order, for the action queue
+// next to the building queue. Upgrades are shown there already.
+export const actionQueueEntrySchema = z.strictObject({
+  orderIndex: z.number(),
+  type: z.enum([...BUILD_ORDER_ACTION_TYPES, 'trade', 'quest']),
+  unitId: unitIdSchema.nullable(),
+  count: z.number().nullable(),
+  targetName: z.string().nullable(),
+  what: z.string().nullable(),
+  sell: z.string().nullable(),
+  buy: z.string().nullable(),
+  questId: z.string().nullable(),
+  simTick: z.number().nullable(),
+  lastError: z.string().nullable(),
+});
+
+export type ActionQueueEntry = z.infer<typeof actionQueueEntrySchema>;
+
+const countTroops = (troops: Record<string, number> | undefined): number => {
+  let total = 0;
+  for (const amount of Object.values(troops ?? {})) {
+    total += amount;
+  }
+  return total;
+};
+
+export const getActionQueue = (
+  database: DbFacade,
+  villageId: number,
+  limit: number,
+): { total: number; entries: ActionQueueEntry[] } => {
+  const entries: ActionQueueEntry[] = [];
+  let total = 0;
+  const empty = {
+    unitId: null,
+    count: null,
+    targetName: null,
+    what: null,
+    sell: null,
+    buy: null,
+    questId: null,
+    simTick: null,
+    lastError: null,
+  };
+
+  if (tableExists(database, 'build_order_actions')) {
+    total += database.selectValue({
+      sql: 'SELECT COUNT(*) FROM build_order_actions WHERE village_id = $village_id AND done_at IS NULL;',
+      bind: { $village_id: villageId },
+      schema: z.number(),
+    })!;
+    const rows = database.selectObjects({
+      sql: `
+        SELECT order_index AS orderIndex, type, data, sim_tick AS simTick, last_error AS lastError
+        FROM build_order_actions
+        WHERE village_id = $village_id AND done_at IS NULL
+        ORDER BY order_index
+        LIMIT $limit;
+      `,
+      bind: { $village_id: villageId, $limit: limit },
+      schema: z.strictObject({
+        orderIndex: z.number(),
+        type: z.enum(BUILD_ORDER_ACTION_TYPES),
+        data: z.string(),
+        simTick: z.number().nullable(),
+        lastError: z.string().nullable(),
+      }),
+    });
+    for (const row of rows) {
+      const data = actionDataSchema.parse(JSON.parse(row.data));
+      const troops = data.troops ?? {};
+      const [firstUnit] = Object.keys(troops);
+      const unit =
+        data.pfUnit ?? (firstUnit ? unitIdSchema.parse(firstUnit) : null);
+      entries.push({
+        ...empty,
+        orderIndex: row.orderIndex,
+        type: row.type,
+        unitId: unit,
+        count: data.count ?? (data.troops ? countTroops(data.troops) : null),
+        targetName: typeof data.name === 'string' ? data.name : null,
+        what: data.what ?? null,
+        simTick: row.simTick,
+        lastError: row.lastError,
+      });
+    }
+  }
+
+  if (tableExists(database, 'build_order_trades')) {
+    total += database.selectValue({
+      sql: 'SELECT COUNT(*) FROM build_order_trades WHERE village_id = $village_id AND done_at IS NULL;',
+      bind: { $village_id: villageId },
+      schema: z.number(),
+    })!;
+    const rows = database.selectObjects({
+      sql: `
+        SELECT order_index AS orderIndex, sell, buy, give
+        FROM build_order_trades
+        WHERE village_id = $village_id AND done_at IS NULL
+        ORDER BY order_index
+        LIMIT $limit;
+      `,
+      bind: { $village_id: villageId, $limit: limit },
+      schema: z.strictObject({
+        orderIndex: z.number(),
+        sell: z.string(),
+        buy: z.string(),
+        give: z.number(),
+      }),
+    });
+    for (const row of rows) {
+      entries.push({
+        ...empty,
+        orderIndex: row.orderIndex,
+        type: 'trade',
+        count: row.give,
+        sell: row.sell,
+        buy: row.buy,
+      });
+    }
+  }
+
+  if (tableExists(database, 'build_order_quests')) {
+    total += database.selectValue({
+      sql: 'SELECT COUNT(*) FROM build_order_quests WHERE village_id = $village_id AND claimed_at IS NULL;',
+      bind: { $village_id: villageId },
+      schema: z.number(),
+    })!;
+    const rows = database.selectObjects({
+      sql: `
+        SELECT order_index AS orderIndex, quest_id AS questId
+        FROM build_order_quests
+        WHERE village_id = $village_id AND claimed_at IS NULL
+        ORDER BY order_index
+        LIMIT $limit;
+      `,
+      bind: { $village_id: villageId, $limit: limit },
+      schema: z.strictObject({ orderIndex: z.number(), questId: z.string() }),
+    });
+    for (const row of rows) {
+      entries.push({
+        ...empty,
+        orderIndex: row.orderIndex,
+        type: 'quest',
+        questId: row.questId,
+      });
+    }
+  }
+
+  entries.sort((a, b) => a.orderIndex - b.orderIndex);
+  return { total, entries: entries.slice(0, limit) };
 };

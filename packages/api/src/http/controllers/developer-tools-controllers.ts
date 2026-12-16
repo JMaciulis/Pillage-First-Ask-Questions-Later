@@ -8,6 +8,10 @@ import { resourceSchema } from '@pillage-first/types/models/resource';
 import { tileIdSchema } from '@pillage-first/types/models/tile';
 import { materializeHeroAdventurePointsAt } from '../../utils/adventures';
 import {
+  actionQueueEntrySchema,
+  getActionQueue,
+} from '../../utils/build-order-actions';
+import {
   buildOrderEntrySchema,
   importBuildOrder,
 } from '../../utils/build-order-import';
@@ -430,6 +434,26 @@ export const adjustVillageLoyalty = createController(
 
 // Local testing (fork): load a TraviSim build order into the village's
 // waiting building queue. Turns on the waiting queue and the single Roman slot.
+// Local testing (fork): the imported build order's waiting actions (research,
+// training, raids, scouting, trades, quest claims) for the action queue.
+export const getVillageActionQueue = createController(
+  '/developer/villages/:villageId/action-queue',
+  {
+    summary: 'Get the waiting actions of the imported TraviSim build order',
+    requestParams: {
+      path: z.strictObject({
+        villageId: z.coerce.number().int().positive(),
+      }),
+    },
+    response: z.strictObject({
+      total: z.number(),
+      entries: z.array(actionQueueEntrySchema),
+    }),
+  },
+)(({ database, path: { villageId } }) => {
+  return getActionQueue(database, villageId, 30);
+});
+
 export const importVillageBuildOrder = createController(
   '/developer/villages/:villageId/build-order',
   'post',

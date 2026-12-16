@@ -17,10 +17,12 @@ import {
   calculateBuildingCostForLevel,
   calculateBuildingDurationForLevel,
 } from '@pillage-first/game-assets/utils/buildings';
+import { ActionQueueList } from 'app/(game)/(village-slug)/components/action-queue-list';
 import { BuildOrderImportButton } from 'app/(game)/(village-slug)/components/build-order-import-button';
 import { Countdown } from 'app/(game)/(village-slug)/components/countdown';
 import { Resources } from 'app/(game)/(village-slug)/components/resources';
 import { useMediaQuery } from 'app/(game)/(village-slug)/hooks/dom/use-media-query';
+import { useActionQueue } from 'app/(game)/(village-slug)/hooks/use-action-queue';
 import { useCancelConstruction } from 'app/(game)/(village-slug)/hooks/use-cancel-construction';
 import { useComputedEffect } from 'app/(game)/(village-slug)/hooks/use-computed-effect';
 import {
@@ -338,6 +340,9 @@ const ConstructionQueueContent = ({
     useScheduledBuildingUpgrades();
   const { buildingUpgradeEvents } = use(CurrentVillageBuildingQueueContext);
   const isWiderThanLg = useMediaQuery('(min-width: 1024px)');
+  // Local testing (fork): the build order's research, training, raids, scouting,
+  // trades and quest claims are part of the queue too (an action queue)
+  const { total: waitingActions } = useActionQueue();
   const [selectedEventKey, setSelectedEventKey] = useState<string | null>(null);
 
   const activeEvents = useMemo(
@@ -485,9 +490,10 @@ const ConstructionQueueContent = ({
       {isExtended && (
         <>
           {totalCost}
-          <ul className="flex max-h-[60vh] max-w-full flex-col items-stretch gap-1 overflow-y-auto overscroll-contain rounded-xs rounded-l-none border-border bg-background/80 p-1 shadow-xs transition-[background-color,border-color,color]">
+          <ul className="flex max-h-[40vh] max-w-full flex-col items-stretch gap-1 overflow-y-auto overscroll-contain rounded-xs rounded-l-none border-border bg-background/80 p-1 shadow-xs transition-[background-color,border-color,color]">
             {slots.map((slot) => renderSlot(slot, true))}
           </ul>
+          <ActionQueueList />
         </>
       )}
       <ul className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xs rounded-l-none border-border bg-background/80 p-1 shadow-xs transition-[background-color,border-color,color]">
@@ -497,9 +503,7 @@ const ConstructionQueueContent = ({
           <button
             aria-expanded={isExtended}
             aria-label={
-              isExtended
-                ? t('Close construction queue')
-                : t('Expand construction queue')
+              isExtended ? t('Close action queue') : t('Expand action queue')
             }
             className="inline-flex flex-col items-center gap-0.5 rounded-xs border border-border bg-muted px-0.5 py-1 text-muted-foreground transition-colors"
             onClick={onToggle}
@@ -510,10 +514,14 @@ const ConstructionQueueContent = ({
             ) : (
               <LuChevronUp className="text-2xl" />
             )}
-            <span className="min-w-7 text-center text-xs font-semibold tabular-nums leading-none">
+            <span
+              className="min-w-7 text-center text-xs font-semibold tabular-nums leading-none"
+              title={t('Buildings + other actions waiting')}
+            >
               {isWaitingBuildingQueueEnabled
                 ? orderedEvents.length
                 : `${orderedEvents.length}/${totalSlotsCount}`}
+              {waitingActions > 0 && ` +${waitingActions}`}
             </span>
           </button>
         </li>

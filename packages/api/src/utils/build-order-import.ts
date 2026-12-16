@@ -262,7 +262,8 @@ export const importBuildOrder = (
         villageId,
         orderIndex: index,
         type: order.type,
-        data: order,
+        // Without the sim's village numbers: thousands of raids would carry them all
+        data: { ...order, sim: undefined },
         afterStarted: result.scheduled,
         simTick: order.tick ?? null,
       });
