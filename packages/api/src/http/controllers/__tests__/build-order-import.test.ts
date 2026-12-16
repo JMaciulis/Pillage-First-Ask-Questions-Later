@@ -307,7 +307,7 @@ describe('build order import (local testing)', () => {
 
     // The import starts the village at 750 of each resource
     const result = runImport(database, [
-      { type: 'trade', buy: 'iron', get: 0, day: 0 },
+      { type: 'trade', sell: 'wood', buy: 'iron', give: 200, get: 100, day: 0 },
       {
         type: 'upgrade',
         name: 'wood_1',
@@ -316,7 +316,14 @@ describe('build order import (local testing)', () => {
         level: wood1.level + 1,
         day: 0,
       },
-      { type: 'trade', buy: 'clay', get: 50, day: 0.01 },
+      {
+        type: 'trade',
+        sell: 'crop',
+        buy: 'clay',
+        give: 100,
+        get: 50,
+        day: 0.01,
+      },
     ]);
     expect(result.trades).toBe(2);
     expect(result.scheduled).toBe(1);
@@ -333,14 +340,14 @@ describe('build order import (local testing)', () => {
           received: z.number().nullable(),
         }),
       });
-    // The first trade came before any build: made at once, but with every
-    // resource at 750 there was nothing to buy. The second waits for wood_1.
+    // The first trade came before any build: made at once, but iron (750 of
+    // 800) only had room for 49 more. The second waits for wood_1 to finish.
     expect(selectTrades()).toStrictEqual([
-      { buy: 'iron', done: 1, received: 0 },
+      { buy: 'iron', done: 1, received: 49 },
       { buy: 'clay', done: 0, received: null },
     ]);
 
-    // wood_1 is done (and paid for with more clay than the rest): now it trades
+    // wood_1 is done: now it trades
     const finishedAt = database.selectValue({
       sql: `
         SELECT starts_at + duration FROM events
@@ -352,13 +359,13 @@ describe('build order import (local testing)', () => {
     makeDueBuildOrderTrades(database, createEvents, villageId, finishedAt);
     const [, clayTrade] = selectTrades();
     expect(clayTrade.done).toBe(1);
-    expect(clayTrade.received).toBeGreaterThan(0);
+    expect(clayTrade.received).toBe(Math.floor((100 * 100) / 197));
     expect(
       database.selectValue({
         sql: "SELECT COUNT(*) FROM events WHERE type = 'npcTrade';",
         schema: z.number(),
       }),
-    ).toBe(1);
+    ).toBe(2);
 
     const { rows } = getVillageBuildOrderComparison(
       database,
@@ -367,9 +374,9 @@ describe('build order import (local testing)', () => {
       rows: { type: string; name: string | null; actual: unknown }[];
     };
     expect(rows.map(({ type, name }) => [type, name])).toStrictEqual([
-      ['trade', 'buy iron +0'],
+      ['trade', 'wood 200 → iron 100'],
       ['upgrade', 'wood_1'],
-      ['trade', 'buy clay +50'],
+      ['trade', 'crop 100 → clay 50'],
     ]);
     expect(rows[0].actual).not.toBeNull();
     expect(rows[2].actual).not.toBeNull();

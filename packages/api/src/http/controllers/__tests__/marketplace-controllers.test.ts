@@ -1530,7 +1530,7 @@ describe('npc trade (local testing)', () => {
     vi.useRealTimers();
   });
 
-  test('buys a resource instantly and keeps the merchants busy', async () => {
+  test('sells one resource for another instantly and keeps the merchants busy', async () => {
     using database = await prepareTestDatabase();
 
     database.exec({ sql: 'DELETE FROM events;' });
@@ -1546,41 +1546,41 @@ describe('npc trade (local testing)', () => {
       { wood: 790, clay: 100, iron: 100, wheat: 100 },
       NOW,
     );
+    const trade = { sell: 'wood', buy: 'iron', give: 400 } as const;
 
     const preview = getNpcTradePreview(
       database,
       createControllerArgs<'/villages/:villageId/npc-trade'>({
         path: { villageId: village.id },
-        query: { buy: 'iron' },
+        query: trade,
       }),
-    ) as { freeMerchants: number; plan: { received: number } | null };
+    ) as { freeMerchants: number; rate: number; plan: unknown };
     expect(preview.freeMerchants).toBe(3);
-    expect(preview.plan).not.toBeNull();
+    const received = Math.floor((400 * 100) / preview.rate);
 
     const plan = tradeWithNpc(
       database,
       createControllerArgs<'/villages/:villageId/npc-trade', 'post'>({
         path: { villageId: village.id },
-        body: { buy: 'iron' },
+        body: trade,
       }),
-    ) as {
-      given: { wood: number; clay: number; iron: number; wheat: number };
-      received: number;
-      merchantAmount: number;
-    };
+    );
 
     expect(plan).toStrictEqual(preview.plan);
-    expect(plan.given.wood).toBeGreaterThan(0);
-    expect(plan.given.iron).toBe(0);
-    const capacity = merchantsMap.get(village.tribe)!.merchantCapacity;
-    expect(
-      plan.given.wood + plan.given.clay + plan.given.wheat,
-    ).toBeLessThanOrEqual(3 * capacity);
+    expect(plan).toStrictEqual({
+      sell: 'wood',
+      buy: 'iron',
+      given: 400,
+      received,
+      merchantAmount: Math.ceil(
+        400 / merchantsMap.get(village.tribe)!.merchantCapacity,
+      ),
+    });
     expect(getVillageResources(database, village.tileId)).toStrictEqual({
-      wood: 790 - plan.given.wood,
-      clay: 100 - plan.given.clay,
-      iron: 100 + plan.received,
-      wheat: 100 - plan.given.wheat,
+      wood: 390,
+      clay: 100,
+      iron: 100 + received,
+      wheat: 100,
     });
 
     const event = database.selectObject({
@@ -1601,17 +1601,17 @@ describe('npc trade (local testing)', () => {
     expect(event).toStrictEqual({
       starts_at: NOW,
       duration: Math.ceil(7_200_000 / speed),
-      merchants: plan.merchantAmount,
+      merchants: 1,
     });
 
     const after = getNpcTradePreview(
       database,
       createControllerArgs<'/villages/:villageId/npc-trade'>({
         path: { villageId: village.id },
-        query: { buy: 'clay' },
+        query: { sell: 'wood', buy: 'clay', give: 100 },
       }),
     ) as { freeMerchants: number };
-    expect(after.freeMerchants).toBe(3 - plan.merchantAmount);
+    expect(after.freeMerchants).toBe(2);
   });
 
   test('without a marketplace nothing is traded', async () => {
@@ -1633,7 +1633,7 @@ describe('npc trade (local testing)', () => {
       database,
       createControllerArgs<'/villages/:villageId/npc-trade', 'post'>({
         path: { villageId: village.id },
-        body: { buy: 'iron' },
+        body: { sell: 'wood', buy: 'iron', give: 100 },
       }),
     );
     expect(plan).toBeNull();

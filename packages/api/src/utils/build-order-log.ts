@@ -74,7 +74,9 @@ export const ensureBuildOrderTables = (database: DbFacade): void => {
         id INTEGER PRIMARY KEY,
         village_id INTEGER NOT NULL,
         order_index INTEGER NOT NULL,
+        sell TEXT NOT NULL,
         buy TEXT NOT NULL,
+        give INTEGER NOT NULL,
         after_started INTEGER NOT NULL,
         done_at INTEGER,
         received INTEGER,
@@ -358,29 +360,32 @@ export const addBuildOrderTrade = (
   args: {
     villageId: number;
     orderIndex: number;
+    sell: Resource;
     buy: Resource;
+    give: number;
     afterStarted: number;
   },
 ): void => {
   database.exec({
     sql: `
-      INSERT INTO build_order_trades (village_id, order_index, buy, after_started)
-      VALUES ($village_id, $order_index, $buy, $after_started);
+      INSERT INTO build_order_trades (village_id, order_index, sell, buy, give, after_started)
+      VALUES ($village_id, $order_index, $sell, $buy, $give, $after_started);
     `,
     bind: {
       $village_id: args.villageId,
       $order_index: args.orderIndex,
+      $sell: args.sell,
       $buy: args.buy,
+      $give: args.give,
       $after_started: args.afterStarted,
     },
   });
 };
 
-// Make the build order's NPC trades that are due, in order. Each trades by the
-// same rule as the sim (utils/npc-trade.ts) with what Pillage First has now, so
-// amounts can differ from the file when the two have drifted apart. A trade
-// that finds nothing to buy is marked done with 0 received; with no free
-// merchant it waits for the next check. Called when a build finishes and when
+// Make the build order's NPC trades that are due, in order. Each sells the
+// file's amount, or less if Pillage First has fewer free merchants, less stock
+// or less room (utils/npc-trade.ts). A trade that buys nothing is marked done
+// with 0 received; with no free merchant it waits for the next check. Called when a build finishes and when
 // a waiting queue entry re-checks, before the next upgrade starts.
 export const makeDueBuildOrderTrades = (
   database: DbFacade,
@@ -414,7 +419,7 @@ export const makeDueBuildOrderTrades = (
 
   const due = database.selectObjects({
     sql: `
-      SELECT id, buy
+      SELECT id, sell, buy, give
       FROM build_order_trades
       WHERE village_id = $village_id
         AND done_at IS NULL
@@ -422,11 +427,17 @@ export const makeDueBuildOrderTrades = (
       ORDER BY order_index;
     `,
     bind: { $village_id: villageId, $started: startedCount },
-    schema: z.strictObject({ id: z.number(), buy: resourceSchema }),
+    schema: z.strictObject({
+      id: z.number(),
+      sell: resourceSchema,
+      buy: resourceSchema,
+      give: z.number(),
+    }),
   });
 
-  for (const { id, buy } of due) {
-    const preview = previewNpcTrade(database, villageId, buy, timestamp);
+  for (const { id, sell, buy, give } of due) {
+    const trade = { sell, buy, give };
+    const preview = previewNpcTrade(database, villageId, trade, timestamp);
     if (preview.marketplaceLevel > 0 && preview.freeMerchants < 1) {
       // Merchants still away: try again at the next check
       return;
@@ -436,7 +447,7 @@ export const makeDueBuildOrderTrades = (
       database,
       createEvents,
       villageId,
-      buy,
+      trade,
       timestamp,
     );
 
@@ -526,7 +537,9 @@ const importedOrderSchema = z.looseObject({
   level: z.number().optional(),
   nth: z.number().optional(),
   quest: z.string().optional(),
+  sell: z.string().optional(),
   buy: z.string().optional(),
+  give: z.number().optional(),
   get: z.number().optional(),
   day: z.number().optional(),
   buildMinutes: z.number().optional(),
@@ -674,7 +687,7 @@ export const getBuildOrderComparison = (
         type: order.type,
         name:
           order.type === 'trade'
-            ? `buy ${order.buy ?? '?'}${order.get === undefined ? '' : ` +${order.get}`}`
+            ? `${order.sell ?? '?'} ${order.give ?? '?'} → ${order.buy ?? '?'} ${order.get ?? '?'}`
             : typeof order.quest === 'string'
               ? order.quest
               : null,

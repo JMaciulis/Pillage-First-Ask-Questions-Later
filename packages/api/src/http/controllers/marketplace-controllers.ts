@@ -1,8 +1,5 @@
 import { z } from 'zod';
-import {
-  resourceSchema,
-  resourcesSchema,
-} from '@pillage-first/types/models/resource';
+import { resourceSchema } from '@pillage-first/types/models/resource';
 import { tileIdSchema } from '@pillage-first/types/models/tile';
 import { tradeRouteSchema } from '@pillage-first/types/models/trade-route';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
@@ -266,8 +263,16 @@ const npcTradePathSchema = z.strictObject({
   villageId: z.coerce.number().int().positive(),
 });
 
+const npcTradeRequestSchema = z.strictObject({
+  sell: resourceSchema,
+  buy: resourceSchema,
+  give: z.coerce.number().int().positive(),
+});
+
 const npcTradePlanSchema = z.strictObject({
-  given: resourcesSchema,
+  sell: resourceSchema,
+  buy: resourceSchema,
+  given: z.number(),
   received: z.number(),
   merchantAmount: z.number(),
 });
@@ -285,46 +290,40 @@ const requireOwnVillage = (
 export const getNpcTradePreview = createController(
   '/villages/:villageId/npc-trade',
   {
-    summary: 'What an NPC trade for one resource would give and get now',
+    summary: 'What selling one resource for another would give and get now',
     requestParams: {
       path: npcTradePathSchema,
-      query: z.strictObject({ buy: resourceSchema }),
+      query: npcTradeRequestSchema,
     },
     response: z.strictObject({
       marketplaceLevel: z.number(),
       freeMerchants: z.number(),
+      merchantCapacity: z.number(),
       rate: z.number().nullable(),
       plan: npcTradePlanSchema.nullable(),
     }),
   },
-)(
-  ({
-    database,
-    context: { playerId },
-    path: { villageId },
-    query: { buy },
-  }) => {
-    requireOwnVillage(database, villageId, playerId);
-    return previewNpcTrade(database, villageId, buy, Date.now());
-  },
-);
+)(({ database, context: { playerId }, path: { villageId }, query }) => {
+  requireOwnVillage(database, villageId, playerId);
+  return previewNpcTrade(database, villageId, query, Date.now());
+});
 
 export const tradeWithNpc = createController(
   '/villages/:villageId/npc-trade',
   'post',
   {
-    summary: 'Buy one resource from the NPC merchant with the other three',
+    summary: 'Sell one resource to the NPC merchant for another',
     requestParams: {
       path: npcTradePathSchema,
     },
-    requestBody: z.strictObject({ buy: resourceSchema }),
+    requestBody: npcTradeRequestSchema,
     response: npcTradePlanSchema.nullable(),
   },
-)(({ database, context: { playerId }, path: { villageId }, body: { buy } }) => {
+)(({ database, context: { playerId }, path: { villageId }, body }) => {
   let plan = null as ReturnType<typeof executeNpcTrade>;
   database.transaction((db) => {
     requireOwnVillage(db, villageId, playerId);
-    plan = executeNpcTrade(db, createEvents, villageId, buy, Date.now());
+    plan = executeNpcTrade(db, createEvents, villageId, body, Date.now());
   });
   return plan;
 });

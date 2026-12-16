@@ -35,8 +35,10 @@ export const buildOrderEntrySchema = z.looseObject({
   site: z.int().nullable().optional(),
   // Quests: Pillage First quest id, like "oneOf-WOODCUTTER-1"
   quest: z.string().optional(),
-  // NPC trades (travisim-build-order/3): the resource bought
+  // NPC trades (travisim-build-order/3): sell `give` of one resource for another
+  sell: z.enum(['wood', 'clay', 'iron', 'crop']).optional(),
   buy: z.enum(['wood', 'clay', 'iron', 'crop']).optional(),
+  give: z.int().positive().optional(),
 });
 
 export type BuildOrderEntry = z.infer<typeof buildOrderEntrySchema>;
@@ -180,12 +182,19 @@ export const importBuildOrder = (
       continue;
     }
 
-    if (order.type === 'trade' && order.buy !== undefined) {
+    if (
+      order.type === 'trade' &&
+      order.sell !== undefined &&
+      order.buy !== undefined &&
+      order.give !== undefined
+    ) {
       // Made once the upgrades before it have started and no build runs
       addBuildOrderTrade(database, {
         villageId,
         orderIndex: index,
+        sell: order.sell === 'crop' ? 'wheat' : order.sell,
         buy: order.buy === 'crop' ? 'wheat' : order.buy,
+        give: order.give,
         afterStarted: result.scheduled,
       });
       result.trades += 1;

@@ -12,17 +12,15 @@ import { getVillageTileId } from './village';
 // Local testing (fork): NPC trade in the Marketplace, the same rule as
 // TraviSim (travisim/village.py `npc_trade`). Not in Pillage First or Travian.
 //
-// - Buy one resource with the other three. Merchants = Marketplace level, each
-//   carries the tribe's merchant capacity of what is given.
+// - Sell one resource for another. Merchants = Marketplace level, each carries
+//   the tribe's merchant capacity of what is given.
 // - Rate, in resources given per 100 received (whole numbers): 200 at level 1,
 //   down to 125 at level 20. What you get is rounded down.
-// - The village gives from its largest stocks first, taking them down to a
-//   common level, and stops when the bought resource reaches that level, the
-//   free merchants are full, or its storage is full.
+// - The amount is the player's (TraviSim: just enough for what the next order
+//   is missing), capped by the free merchants, the stock and storage room.
 // - Instant. The merchants it needed are busy for 2 h / server speed.
 //
-// Keep in step with TraviSim: tests in __tests__/npc-trade.test.ts use the
-// same cases as TraviSim's tests/test_npc_trade.py.
+// Keep in step with TraviSim (travisim/village.py npc_trade_quote).
 
 export const NPC_TRADE_RATE_L1 = 200;
 export const NPC_TRADE_RATE_L20 = 125;
@@ -45,56 +43,11 @@ export const npcTradeRate = (marketplaceLevel: number): number => {
 export const npcTradeReceived = (given: number, marketplaceLevel: number) =>
   Math.floor((given * 100) / npcTradeRate(marketplaceLevel));
 
-const sum = (numbers: Iterable<number>): number => {
-  let total = 0;
-  for (const n of numbers) {
-    total += n;
-  }
-  return total;
-};
-
-// The level the largest stocks come down to when `taken` is taken from the top
-const waterLevel = (stocks: number[], taken: number): number => {
-  const sorted = [...stocks].sort((a, b) => b - a);
-  for (let k = 1; k <= sorted.length; k += 1) {
-    const top = sum(sorted.slice(0, k));
-    const level = (top - taken) / k;
-    if (k === sorted.length || level >= sorted[k]) {
-      return Math.max(level, 0);
-    }
-  }
-  return 0;
-};
-
-// Whole amounts to take, `total` in all, largest stocks first (taken down to a
-// common level; what rounding leaves goes to the largest, in resource order)
-const takeFromTop = (
-  stock: Map<Resource, number>,
-  total: number,
-): Map<Resource, number> => {
-  const level = waterLevel([...stock.values()], total);
-  const given = new Map<Resource, number>();
-  for (const [resource, amount] of stock) {
-    given.set(resource, Math.max(Math.floor(amount - level), 0));
-  }
-  let left = total - sum(given.values());
-  const order = [...stock.keys()].sort(
-    (a, b) => stock.get(b)! - given.get(b)! - (stock.get(a)! - given.get(a)!),
-  );
-  for (const resource of order) {
-    if (left <= 0) {
-      break;
-    }
-    if (stock.get(resource)! - given.get(resource)! > 0) {
-      given.set(resource, given.get(resource)! + 1);
-      left -= 1;
-    }
-  }
-  return given;
-};
-
-export type NpcTradePlanArgs = {
+export type NpcTradeQuoteArgs = {
+  sell: Resource;
   buy: Resource;
+  // what the player wants to sell
+  give: number;
   // current stock (may have fractions)
   resources: Resources;
   warehouseCapacity: number;
@@ -105,66 +58,48 @@ export type NpcTradePlanArgs = {
 };
 
 export type NpcTradePlan = {
-  given: Resources;
+  sell: Resource;
+  buy: Resource;
+  given: number;
   received: number;
   merchantAmount: number;
 };
 
-export const planNpcTrade = ({
+// Sell up to `give`: never more than the free merchants carry, than the stock,
+// or than buys what fits in storage. Null if nothing would be bought.
+export const quoteNpcTrade = ({
+  sell,
   buy,
+  give,
   resources,
   warehouseCapacity,
   granaryCapacity,
   marketplaceLevel,
   freeMerchants,
   merchantCapacity,
-}: NpcTradePlanArgs): NpcTradePlan | null => {
-  if (marketplaceLevel < 1 || freeMerchants < 1) {
+}: NpcTradeQuoteArgs): NpcTradePlan | null => {
+  if (sell === buy || marketplaceLevel < 1 || freeMerchants < 1) {
     return null;
   }
   const rate = npcTradeRate(marketplaceLevel);
   const capacity = buy === 'wheat' ? granaryCapacity : warehouseCapacity;
   const room = Math.floor(capacity - resources[buy]);
-  if (room < 1) {
-    return null;
-  }
-  const x = Math.floor(resources[buy]);
-  const stock = new Map<Resource, number>();
-  for (const resource of RESOURCE_ORDER) {
-    if (resource !== buy) {
-      stock.set(resource, Math.max(Math.floor(resources[resource]), 0));
-    }
-  }
-  const stocks = [...stock.values()];
-  const top = Math.min(
+  const given = Math.min(
+    Math.floor(give),
     freeMerchants * merchantCapacity,
-    Math.floor((room * rate) / 100),
-    sum(stocks),
+    Math.floor(resources[sell]),
+    Math.floor((Math.max(room, 0) * rate) / 100),
   );
-  // Largest total given that keeps `buy` at or below the givers' level
-  let lo = 0;
-  let hi = top;
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi + 1) / 2);
-    if (x + Math.floor((mid * 100) / rate) <= waterLevel(stocks, mid)) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  const received = Math.floor((lo * 100) / rate);
+  const received = Math.floor((Math.max(given, 0) * 100) / rate);
   if (received < 1) {
     return null;
   }
-  const taken = takeFromTop(stock, lo);
-  const given: Resources = { wood: 0, clay: 0, iron: 0, wheat: 0 };
-  for (const [resource, amount] of taken) {
-    given[resource] = amount;
-  }
   return {
+    sell,
+    buy,
     given,
     received,
-    merchantAmount: Math.ceil(lo / merchantCapacity),
+    merchantAmount: Math.ceil(given / merchantCapacity),
   };
 };
 
@@ -174,16 +109,16 @@ const getServerSpeed = (database: DbFacade): number =>
     schema: z.number(),
   })!;
 
-const getPlanArgs = (
+const getQuoteArgs = (
   database: DbFacade,
   villageId: number,
-  buy: Resource,
+  trade: { sell: Resource; buy: Resource; give: number },
   current: ReturnType<typeof calculateResourceSiteResourcesAt>,
-): NpcTradePlanArgs => {
+): NpcTradeQuoteArgs => {
   const { merchant, marketplaceLevel, usedMerchantAmount } =
     getVillageMerchantStats(database, villageId);
   return {
-    buy,
+    ...trade,
     resources: {
       wood: current.currentWood,
       clay: current.currentClay,
@@ -201,6 +136,7 @@ const getPlanArgs = (
 export type NpcTradePreview = {
   marketplaceLevel: number;
   freeMerchants: number;
+  merchantCapacity: number;
   rate: number | null;
   plan: NpcTradePlan | null;
 };
@@ -208,7 +144,7 @@ export type NpcTradePreview = {
 export const previewNpcTrade = (
   database: DbFacade,
   villageId: number,
-  buy: Resource,
+  trade: { sell: Resource; buy: Resource; give: number },
   timestamp: number,
 ): NpcTradePreview => {
   const current = calculateResourceSiteResourcesAt(
@@ -216,23 +152,25 @@ export const previewNpcTrade = (
     getVillageTileId(database, villageId),
     timestamp,
   );
-  const args = getPlanArgs(database, villageId, buy, current);
+  const args = getQuoteArgs(database, villageId, trade, current);
   return {
     marketplaceLevel: args.marketplaceLevel,
     freeMerchants: args.freeMerchants,
+    merchantCapacity: args.merchantCapacity,
     rate:
       args.marketplaceLevel > 0 ? npcTradeRate(args.marketplaceLevel) : null,
-    plan: planNpcTrade(args),
+    plan: quoteNpcTrade(args),
   };
 };
 
-// Trade now (at `timestamp`). Returns the trade, or null if nothing could be
-// bought (no marketplace, no free merchants, or nothing to trade).
+// Trade now (at `timestamp`), up to `give`. Returns the trade, or null if
+// nothing could be bought (no marketplace, no free merchants, nothing to sell
+// or no room).
 export const executeNpcTrade = (
   database: DbFacade,
   createEvents: CreateEvents,
   villageId: number,
-  buy: Resource,
+  trade: { sell: Resource; buy: Resource; give: number },
   timestamp: number,
 ): NpcTradePlan | null => {
   let plan: NpcTradePlan | null = null;
@@ -242,14 +180,14 @@ export const executeNpcTrade = (
     getVillageTileId(database, villageId),
     timestamp,
     (current) => {
-      plan = planNpcTrade(getPlanArgs(database, villageId, buy, current));
+      plan = quoteNpcTrade(getQuoteArgs(database, villageId, trade, current));
       if (plan === null) {
         return [0, 0, 0, 0] as const;
       }
-      const { given, received } = plan;
+      const { sell, buy, given, received } = plan;
       // A negative amount adds: the bought resource
       return RESOURCE_ORDER.map((resource) =>
-        resource === buy ? -received : given[resource],
+        resource === sell ? given : resource === buy ? -received : 0,
       );
     },
   );
@@ -257,13 +195,15 @@ export const executeNpcTrade = (
   if (plan === null) {
     return null;
   }
-  const { given, received, merchantAmount } = plan as NpcTradePlan;
+  const { sell, buy, given, received, merchantAmount } = plan as NpcTradePlan;
+  const resources: Resources = { wood: 0, clay: 0, iron: 0, wheat: 0 };
+  resources[sell] = given;
 
   createEvents<'npcTrade'>(database, {
     type: 'npcTrade',
     villageId,
     merchantAmount,
-    resources: given,
+    resources,
     buy,
     received,
     startsAt: timestamp,
