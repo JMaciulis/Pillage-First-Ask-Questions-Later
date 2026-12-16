@@ -4,6 +4,7 @@ import { prepareTestDatabase } from '@pillage-first/api/testing';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
 import {
   getDeveloperSettings,
+  getVillageBuildOrderComparison,
   importVillageBuildOrder,
 } from '../developer-tools-controllers';
 import { getScheduledBuildingUpgrades } from '../scheduled-building-upgrades-controllers';
@@ -29,6 +30,7 @@ const runImport = (database: DbFacade, orders: unknown[]) =>
     createControllerArgs({ path: { villageId }, body: { orders } }),
   ) as {
     scheduled: number;
+    quests: number;
     skipped: { index: number; kind: string; reason: string }[];
     stoppedAt: { index: number; reason: string } | null;
   };
@@ -99,10 +101,38 @@ describe('build order import (local testing)', () => {
         level,
       ]),
     ).toStrictEqual([
-      [clay2.fieldId, 'CLAY_PIT', clay2.level + 1],
+      // The first upgrade already started: the import gives the starting 750
       [clay2.fieldId, 'CLAY_PIT', clay2.level + 2],
       [expect.any(Number), 'WAREHOUSE', 1],
     ]);
+  });
+
+  test('starts the world clock at the import', async () => {
+    using database = await prepareTestDatabase();
+    setResources(database, 0);
+    database.exec({ sql: 'UPDATE servers SET created_at = 0, speed = 3;' });
+    const before = Date.now();
+
+    runImport(database, []);
+
+    const state = database.selectObject({
+      sql: `
+        SELECT
+          (SELECT created_at FROM servers) AS createdAt,
+          (SELECT wood FROM resource_sites
+            WHERE tile_id = (SELECT tile_id FROM villages WHERE id = $village_id)) AS wood,
+          (SELECT culture_points FROM culture_points) AS culturePoints;
+      `,
+      bind: { $village_id: villageId },
+      schema: z.strictObject({
+        createdAt: z.number(),
+        wood: z.number(),
+        culturePoints: z.number(),
+      }),
+    })!;
+    expect(state.createdAt).toBeGreaterThanOrEqual(before);
+    expect(state.wood).toBe(750);
+    expect(state.culturePoints).toBe(167);
   });
 
   test('skips levels the village already has and stops at a gap', async () => {
@@ -128,5 +158,154 @@ describe('build order import (local testing)', () => {
     ]);
 
     expect(result.stoppedAt?.index).toBe(1);
+  });
+
+  test('compares the sim numbers with the village when an order starts', async () => {
+    using database = await prepareTestDatabase();
+    setResources(database, 10_000);
+    const clay1 = fieldLevel(database, 'CLAY_PIT', 1);
+    const sim = {
+      prod: { wood: 60, clay: 72, iron: 36, crop: 42 },
+      res: { wood: 750, clay: 750, iron: 750, crop: 750 },
+    };
+
+    runImport(database, [
+      {
+        type: 'upgrade',
+        name: 'clay_1',
+        pf: 'CLAY_PIT',
+        nth: 1,
+        level: clay1.level + 1,
+        day: 0,
+        buildMinutes: 2,
+        sim,
+      },
+      {
+        type: 'upgrade',
+        name: 'clay_1',
+        pf: 'CLAY_PIT',
+        nth: 1,
+        level: clay1.level + 2,
+        day: 0.1,
+        buildMinutes: 5,
+        sim,
+      },
+    ]);
+
+    const { rows, importedAt } = getVillageBuildOrderComparison(
+      database,
+      createControllerArgs({ path: { villageId } }),
+    ) as {
+      rows: {
+        sim: unknown;
+        actual: {
+          day: number;
+          buildMinutes: number;
+          resources: number[];
+          production: number[];
+        } | null;
+      }[];
+      importedAt: number;
+    };
+
+    expect(importedAt).toBeGreaterThan(0);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].sim).toStrictEqual({
+      day: 0,
+      buildMinutes: 2,
+      production: [60, 72, 36, 42],
+      resources: [750, 750, 750, 750],
+    });
+    // Started right away: logged with the village's numbers before paying
+    expect(rows[0].actual?.day).toBeGreaterThanOrEqual(0);
+    expect(rows[0].actual?.buildMinutes).toBeGreaterThan(0);
+    expect(rows[0].actual?.resources[0]).toBeGreaterThan(0); // stock, capped by storage
+    expect(rows[0].actual?.production).toHaveLength(4);
+    // Still queued behind the first one
+    expect(rows[1].actual).toBeNull();
+  });
+
+  test('matches a building moved to another site by type and level', async () => {
+    using database = await prepareTestDatabase();
+
+    runImport(database, [
+      {
+        type: 'upgrade',
+        name: 'cranny',
+        pf: 'CRANNY',
+        site: 25,
+        level: 1,
+        day: 0,
+      },
+    ]);
+    // The village layout was rearranged: the cranny now sits on site 30
+    database.exec({
+      sql: 'UPDATE build_order_log SET building_field_id = 30;',
+    });
+
+    const { rows } = getVillageBuildOrderComparison(
+      database,
+      createControllerArgs({ path: { villageId } }),
+    ) as { rows: { actual: unknown }[] };
+
+    expect(rows[0].actual).not.toBeNull();
+  });
+
+  test('replays quest reward claims at their place in the order', async () => {
+    using database = await prepareTestDatabase();
+    const wood1 = fieldLevel(database, 'WOODCUTTER', 1);
+
+    const result = runImport(database, [
+      { type: 'quest', quest: 'oneOf-MAIN_BUILDING-1', day: 0 },
+      {
+        type: 'upgrade',
+        name: 'wood_1',
+        pf: 'WOODCUTTER',
+        nth: 1,
+        level: wood1.level + 1,
+        day: 0,
+      },
+      // Completes only when the woodcutter is done: still waiting
+      { type: 'quest', quest: 'oneOf-WOODCUTTER-1', day: 0.01 },
+    ]);
+    expect(result.quests).toBe(2);
+
+    const collected = database.selectObjects({
+      sql: `
+        SELECT quest_id AS questId FROM quests
+        WHERE collected_at IS NOT NULL ORDER BY quest_id;
+      `,
+      schema: z.strictObject({ questId: z.string() }),
+    });
+    expect(collected).toStrictEqual([{ questId: 'oneOf-MAIN_BUILDING-1' }]);
+
+    const { rows } = getVillageBuildOrderComparison(
+      database,
+      createControllerArgs({ path: { villageId } }),
+    ) as {
+      rows: { type: string; name: string | null; actual: unknown }[];
+    };
+    expect(rows.map(({ type, name }) => [type, name])).toStrictEqual([
+      ['quest', 'oneOf-MAIN_BUILDING-1'],
+      ['upgrade', 'wood_1'],
+      ['quest', 'oneOf-WOODCUTTER-1'],
+    ]);
+    expect(rows[0].actual).not.toBeNull();
+    expect(rows[2].actual).toBeNull();
+  });
+
+  test('keeps hero production for files with a hero', async () => {
+    using database = await prepareTestDatabase();
+
+    importVillageBuildOrder(
+      database,
+      createControllerArgs({
+        path: { villageId },
+        body: { orders: [], hero: true },
+      }),
+    );
+
+    const settings = getDeveloperSettings(database, createControllerArgs({}));
+    expect(settings.isHeroProductionDisabled).toBe(false);
   });
 });

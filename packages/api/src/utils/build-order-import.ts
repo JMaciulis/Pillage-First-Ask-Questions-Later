@@ -4,6 +4,16 @@ import { buildingIdSchema } from '@pillage-first/types/models/building';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
 import { scheduleBuildingUpgradeForVillage } from '../http/controllers/scheduled-building-upgrades-controllers';
 import { selectScheduledBuildingVirtualLevelQuery } from '../queries/scheduled-building-upgrades-queries';
+import {
+  addBuildOrderQuest,
+  claimDueBuildOrderQuests,
+  saveBuildOrderImport,
+} from './build-order-log';
+import {
+  restartWorldClock,
+  setHeroProductionDisabled,
+  setTravianVillageCulturePoints,
+} from './local-testing-settings';
 import { nullableBuildingLevelSchema } from './zod/building-schemas';
 
 // Local testing (fork): load a build order exported from TraviSim
@@ -11,7 +21,7 @@ import { nullableBuildingLevelSchema } from './zod/building-schemas';
 // waiting building queue of one village.
 
 export const buildOrderEntrySchema = z.looseObject({
-  type: z.enum(['upgrade', 'settler', 'celebration']),
+  type: z.enum(['upgrade', 'settler', 'celebration', 'quest']),
   // TraviSim name, like "wood_2", "main_building" or "warehouse_2"
   name: z.string().optional(),
   pf: buildingIdSchema.optional(),
@@ -20,12 +30,16 @@ export const buildOrderEntrySchema = z.looseObject({
   nth: z.int().positive().optional(),
   // Buildings: TraviSim building site, used when it is free in Pillage First
   site: z.int().nullable().optional(),
+  // Quests: Pillage First quest id, like "oneOf-WOODCUTTER-1"
+  quest: z.string().optional(),
 });
 
 export type BuildOrderEntry = z.infer<typeof buildOrderEntrySchema>;
 
 export type BuildOrderImportResult = {
   scheduled: number;
+  // quest reward claims waiting for their turn
+  quests: number;
   // already-built: Pillage First already has this level (its villages start
   // with some buildings); unsupported: settlers and celebrations, for now
   skipped: {
@@ -62,14 +76,16 @@ export const importBuildOrder = (
   database: DbFacade,
   villageId: number,
   orders: BuildOrderEntry[],
+  { hero = false }: { hero?: boolean } = {},
 ): BuildOrderImportResult => {
   const result: BuildOrderImportResult = {
     scheduled: 0,
+    quests: 0,
     skipped: [],
     stoppedAt: null,
   };
 
-  // The import only makes sense with both local testing switches on
+  // The import only makes sense with the local testing switches on
   database.exec({
     sql: `
       UPDATE developer_settings
@@ -77,9 +93,22 @@ export const importBuildOrder = (
         is_single_building_queue_enabled = 1;
     `,
   });
+  // Older TraviSim files (format /1) have no hero; /2 has PF's hero production.
+  // TraviSim uses Travian's CP for village 2.
+  setHeroProductionDisabled(database, !hero);
+  setTravianVillageCulturePoints(database, true);
 
   // TraviSim building name -> Pillage First field id
   const fieldIdByName = new Map<string, number>();
+  // Pillage First field id per order, for the sim comparison
+  const fieldIdByIndex = new Map<number, number>();
+  const importedAt = Date.now();
+
+  // The world clock starts now, like the TraviSim run
+  restartWorldClock(database, villageId, importedAt);
+
+  // Saved first: the first upgrade can start (and be logged) during the import
+  saveBuildOrderImport(database, villageId, importedAt, orders);
 
   const findFieldId = (
     order: BuildOrderEntry,
@@ -131,6 +160,18 @@ export const importBuildOrder = (
   };
 
   for (const [index, order] of orders.entries()) {
+    if (order.type === 'quest' && order.quest !== undefined) {
+      // Claimed once the upgrades before it have started (see build-order-log)
+      addBuildOrderQuest(database, {
+        villageId,
+        orderIndex: index,
+        questId: order.quest,
+        afterStarted: result.scheduled,
+      });
+      result.quests += 1;
+      continue;
+    }
+
     if (order.type !== 'upgrade') {
       result.skipped.push({
         index,
@@ -152,6 +193,7 @@ export const importBuildOrder = (
       break;
     }
     const buildingFieldId = fieldIdOrError;
+    fieldIdByIndex.set(index, buildingFieldId);
 
     const virtualLevel =
       database.selectValue({
@@ -204,5 +246,37 @@ export const importBuildOrder = (
     result.scheduled += 1;
   }
 
+  // Now that every order has its field, store them with the import
+  saveBuildOrderFieldIds(database, villageId, orders, fieldIdByIndex);
+
+  // Quests the sim claimed at the start (or after upgrades that already began)
+  claimDueBuildOrderQuests(database, villageId, importedAt);
+
   return result;
+};
+
+const saveBuildOrderFieldIds = (
+  database: DbFacade,
+  villageId: number,
+  orders: BuildOrderEntry[],
+  fieldIdByIndex: Map<number, number>,
+): void => {
+  database.exec({
+    sql: `
+      UPDATE build_order_imports
+      SET data = $data
+      WHERE id = (
+        SELECT MAX(id) FROM build_order_imports WHERE village_id = $village_id
+      );
+    `,
+    bind: {
+      $village_id: villageId,
+      $data: JSON.stringify(
+        orders.map((order, index) => ({
+          ...order,
+          fieldId: fieldIdByIndex.get(index) ?? null,
+        })),
+      ),
+    },
+  });
 };

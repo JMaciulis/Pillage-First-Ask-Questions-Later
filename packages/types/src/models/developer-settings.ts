@@ -17,6 +17,8 @@ export const developerSettingsSchema = z.strictObject({
   isFreeHeroReviveEnabled: z.boolean(),
   isWaitingBuildingQueueEnabled: z.boolean(),
   isSingleBuildingQueueEnabled: z.boolean(),
+  isHeroProductionDisabled: z.boolean(),
+  isTravianVillageCulturePointsEnabled: z.boolean(),
 });
 
 export type DeveloperSettings = z.infer<typeof developerSettingsSchema>;

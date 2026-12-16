@@ -1,5 +1,6 @@
 import { getBuildingDefinition } from '@pillage-first/game-assets/utils/buildings';
 import type { GameEvent } from '@pillage-first/types/models/game-event';
+import { claimDueBuildOrderQuests } from '../../../utils/build-order-log';
 import {
   applyBuildingLevelChange,
   getBuildingChangeDuration,
@@ -35,6 +36,10 @@ const resolveBuildingLevelChange: Resolver<GameEvent<'buildingLevelChange'>> = (
       level,
       resolvesAt,
     );
+
+    // Local testing (fork): quest rewards of an imported build order that the
+    // sim claimed when a build finished
+    claimDueBuildOrderQuests(database, villageId, resolvesAt);
 
     promoteNextScheduledBuildingUpgrade(
       createEvents,

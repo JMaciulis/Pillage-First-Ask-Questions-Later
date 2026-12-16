@@ -2,6 +2,14 @@ import ApiWorker from '@pillage-first/api?worker&url';
 import type { Server } from '@pillage-first/types/models/server';
 import { deserializeError } from '@pillage-first/utils/errors';
 import {
+  type GameClockState,
+  getGameClockState,
+  getRealNow,
+  installGameClock,
+  setGameClockRate,
+  skipGameTime,
+} from '@pillage-first/utils/game-clock';
+import {
   isDatabaseInitializationErrorNotificationMessageEvent,
   isDatabaseInitializationSuccessNotificationMessageEvent,
 } from 'app/(game)/providers/guards/api-notification-event-guards';
@@ -116,6 +124,7 @@ const createWorkerWithReadySignal = (
       {
         type: 'WORKER_INIT',
         serverSlug,
+        gameClock: installStoredGameClock(serverSlug),
       },
       [port2],
     );
@@ -151,4 +160,93 @@ export const closeAllApiWorkers = async (): Promise<void> => {
       await closeApiWorker();
     }),
   );
+};
+
+// Local testing (fork): game clock speed and time skips, kept per world in
+// localStorage. While no tab has the world open, its time runs at 1x.
+type StoredGameClock = { offset: number; rate: number; lastGame: number };
+
+const gameClockStorageKey = (serverSlug: Server['slug']) =>
+  `pillage-first:game-clock:${serverSlug}`;
+
+const persistGameClock = (serverSlug: Server['slug']): void => {
+  const realNow = getRealNow();
+  const gameNow = Date.now();
+  const { rate } = getGameClockState();
+
+  try {
+    localStorage.setItem(
+      gameClockStorageKey(serverSlug),
+      JSON.stringify({
+        offset: gameNow - realNow,
+        rate,
+        lastGame: gameNow,
+      } satisfies StoredGameClock),
+    );
+  } catch {
+    // Storage full or blocked: the clock still works for this session
+  }
+};
+
+let persistInterval: ReturnType<typeof setInterval> | null = null;
+
+const installStoredGameClock = (serverSlug: Server['slug']): GameClockState => {
+  let stored: StoredGameClock | null = null;
+
+  try {
+    stored = JSON.parse(
+      localStorage.getItem(gameClockStorageKey(serverSlug)) ?? 'null',
+    );
+  } catch {
+    stored = null;
+  }
+
+  const realNow = getRealNow();
+  // Game time never goes back, even if the last save was missed
+  const gameNow = stored
+    ? Math.max(realNow + stored.offset, stored.lastGame)
+    : realNow;
+
+  installGameClock({
+    anchorReal: realNow,
+    anchorGame: gameNow,
+    rate: stored?.rate ?? 1,
+  });
+
+  if (persistInterval !== null) {
+    clearInterval(persistInterval);
+  }
+  persistInterval = setInterval(() => persistGameClock(serverSlug), 1000);
+  globalThis.addEventListener?.('pagehide', () => persistGameClock(serverSlug));
+
+  return getGameClockState();
+};
+
+const sendGameClockToWorker = async (serverSlug: Server['slug']) => {
+  persistGameClock(serverSlug);
+  const handle = apiWorkerHandles.get(serverSlug);
+  if (!handle) {
+    return;
+  }
+  const { apiWorker } = await handle;
+  apiWorker.postMessage({
+    type: 'WORKER_SET_GAME_CLOCK',
+    gameClock: getGameClockState(),
+  });
+};
+
+export const setWorldGameClockRate = (
+  serverSlug: Server['slug'],
+  rate: number,
+): Promise<void> => {
+  setGameClockRate(rate);
+  return sendGameClockToWorker(serverSlug);
+};
+
+export const skipWorldGameTime = (
+  serverSlug: Server['slug'],
+  ms: number,
+): Promise<void> => {
+  skipGameTime(ms);
+  return sendGameClockToWorker(serverSlug);
 };

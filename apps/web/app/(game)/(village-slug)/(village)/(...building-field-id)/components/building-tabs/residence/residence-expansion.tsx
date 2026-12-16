@@ -11,6 +11,7 @@ import { Countdown } from 'app/(game)/(village-slug)/components/countdown';
 import { useTabParam } from 'app/(game)/(village-slug)/hooks/routes/use-tab-param';
 import { useCulturePoints } from 'app/(game)/(village-slug)/hooks/use-culture-points';
 import { useCulturePointsProgress } from 'app/(game)/(village-slug)/hooks/use-culture-points-progress';
+import { useSecondVillageRequirement } from 'app/(game)/(village-slug)/hooks/use-second-village-requirement';
 import { useServer } from 'app/(game)/(village-slug)/hooks/use-server';
 import { InformationPopover } from 'app/(game)/components/information-popover';
 import { Icon } from 'app/components/icon';
@@ -137,6 +138,7 @@ const CulturePointRequirements = () => {
   const { server } = useServer();
   const { culturePoints } = useCulturePoints();
   const { culturePointsRequirementSpeed } = server.configuration;
+  const secondVillageRequirement = useSecondVillageRequirement();
   const nextVillageCount = culturePoints.villageCount + 1;
   const villageCounts = Array.from(
     { length: Math.max(minimumRequirementRows, nextVillageCount) },
@@ -178,6 +180,7 @@ const CulturePointRequirements = () => {
                     calculateCulturePointsRequirementForVillageCount(
                       villageCount,
                       culturePointsRequirementSpeed,
+                      secondVillageRequirement,
                     ),
                   )}
                 </TableCell>

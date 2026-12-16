@@ -17,6 +17,7 @@ import {
   calculateBuildingCostForLevel,
   calculateBuildingDurationForLevel,
 } from '@pillage-first/game-assets/utils/buildings';
+import { BuildOrderImportButton } from 'app/(game)/(village-slug)/components/build-order-import-button';
 import { Countdown } from 'app/(game)/(village-slug)/components/countdown';
 import { Resources } from 'app/(game)/(village-slug)/components/resources';
 import { useMediaQuery } from 'app/(game)/(village-slug)/hooks/dom/use-media-query';
@@ -515,6 +516,9 @@ const ConstructionQueueContent = ({
                 : `${orderedEvents.length}/${totalSlotsCount}`}
             </span>
           </button>
+        </li>
+        <li className="shrink-0">
+          <BuildOrderImportButton />
         </li>
       </ul>
     </aside>

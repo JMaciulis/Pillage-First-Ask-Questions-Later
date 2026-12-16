@@ -11,8 +11,16 @@ import {
   buildOrderEntrySchema,
   importBuildOrder,
 } from '../../utils/build-order-import';
+import {
+  buildOrderComparisonSchema,
+  getBuildOrderComparison,
+} from '../../utils/build-order-log';
 import { addPlayerCulturePoints } from '../../utils/culture-points';
 import { onHeroDeath } from '../../utils/hero';
+import {
+  setHeroProductionDisabled,
+  setTravianVillageCulturePoints,
+} from '../../utils/local-testing-settings';
 import { adjustLoyalty } from '../../utils/loyalty';
 import {
   addResourceSiteResourcesAt,
@@ -47,7 +55,9 @@ export const getDeveloperSettings = createController('/developer-settings', {
         is_instant_celebrations_enabled,
         is_free_hero_revive_enabled,
         is_waiting_building_queue_enabled,
-        is_single_building_queue_enabled
+        is_single_building_queue_enabled,
+        is_hero_production_disabled,
+        is_travian_village_culture_points_enabled
       FROM
         developer_settings
     `,
@@ -72,6 +82,17 @@ export const updateDeveloperSettings = createController(
     }),
   },
 )(({ database, body: { value }, path: { developerSettingName } }) => {
+  // Local testing (fork): these switches also change game state.
+  if (developerSettingName === 'isHeroProductionDisabled') {
+    setHeroProductionDisabled(database, value);
+    return;
+  }
+
+  if (developerSettingName === 'isTravianVillageCulturePointsEnabled') {
+    setTravianVillageCulturePoints(database, value);
+    return;
+  }
+
   const column = snakeCase(developerSettingName);
 
   database.exec({
@@ -148,7 +169,9 @@ export const updateDeveloperSettings = createController(
       case 'isFreeHuntingPartiesEnabled':
       case 'isFreeUnitImprovementEnabled':
       case 'isFreeUnitResearchEnabled':
-      case 'isFreeUnitTrainingEnabled': {
+      case 'isFreeUnitTrainingEnabled':
+      case 'isWaitingBuildingQueueEnabled':
+      case 'isSingleBuildingQueueEnabled': {
         break;
       }
       default: {
@@ -419,9 +442,12 @@ export const importVillageBuildOrder = createController(
     },
     requestBody: z.looseObject({
       orders: z.array(buildOrderEntrySchema),
+      // travisim-build-order/2: the sim has PF's hero production
+      hero: z.boolean().optional(),
     }),
     response: z.strictObject({
       scheduled: z.number(),
+      quests: z.number(),
       skipped: z.array(
         z.strictObject({
           index: z.number(),
@@ -434,14 +460,30 @@ export const importVillageBuildOrder = createController(
         .nullable(),
     }),
   },
-)(({ database, path: { villageId }, body: { orders } }) => {
+)(({ database, path: { villageId }, body: { orders, hero } }) => {
   let result: ReturnType<typeof importBuildOrder> | undefined;
 
   database.transaction((db) => {
-    result = importBuildOrder(db, villageId, orders);
+    result = importBuildOrder(db, villageId, orders, { hero: hero === true });
   });
 
   triggerKick();
 
   return result!;
+});
+
+// Local testing (fork): sim vs Pillage First numbers for each imported order
+export const getVillageBuildOrderComparison = createController(
+  '/developer/villages/:villageId/build-order-comparison',
+  {
+    summary: 'Compare the imported TraviSim build order with this village',
+    requestParams: {
+      path: z.strictObject({
+        villageId: z.coerce.number().int().positive(),
+      }),
+    },
+    response: buildOrderComparisonSchema,
+  },
+)(({ database, path: { villageId } }) => {
+  return getBuildOrderComparison(database, villageId);
 });

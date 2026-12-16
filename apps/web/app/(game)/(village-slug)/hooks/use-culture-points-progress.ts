@@ -1,12 +1,14 @@
 import { calculateCulturePointsRequirementForVillageCount } from '@pillage-first/game-assets/utils/culture-points';
 import { useCountdown } from 'app/(game)/(village-slug)/hooks/use-countdown';
 import { useCulturePoints } from 'app/(game)/(village-slug)/hooks/use-culture-points';
+import { useSecondVillageRequirement } from 'app/(game)/(village-slug)/hooks/use-second-village-requirement';
 import { useServer } from 'app/(game)/(village-slug)/hooks/use-server';
 
 export const useCulturePointsProgress = () => {
   const now = useCountdown();
   const { server } = useServer();
   const { culturePoints, culturePointsUpdatedAt } = useCulturePoints();
+  const secondVillageRequirement = useSecondVillageRequirement();
 
   const { playerCulturePointsProduction: dailyProduction } = culturePoints;
 
@@ -21,6 +23,7 @@ export const useCulturePointsProgress = () => {
     calculateCulturePointsRequirementForVillageCount(
       availableVillageCount + 1,
       server.configuration.culturePointsRequirementSpeed,
+      secondVillageRequirement,
     ) <= availableCulturePoints
   ) {
     availableVillageCount += 1;
@@ -29,11 +32,13 @@ export const useCulturePointsProgress = () => {
   const previousRequirement = calculateCulturePointsRequirementForVillageCount(
     availableVillageCount,
     server.configuration.culturePointsRequirementSpeed,
+    secondVillageRequirement,
   );
 
   const nextRequirement = calculateCulturePointsRequirementForVillageCount(
     availableVillageCount + 1,
     server.configuration.culturePointsRequirementSpeed,
+    secondVillageRequirement,
   );
 
   const nextRequirementAt =

@@ -27,4 +27,8 @@ export const mapDeveloperSettingsRowToDto = (
   isFreeHeroReviveEnabled: Boolean(row.is_free_hero_revive_enabled),
   isWaitingBuildingQueueEnabled: Boolean(row.is_waiting_building_queue_enabled),
   isSingleBuildingQueueEnabled: Boolean(row.is_single_building_queue_enabled),
+  isHeroProductionDisabled: Boolean(row.is_hero_production_disabled),
+  isTravianVillageCulturePointsEnabled: Boolean(
+    row.is_travian_village_culture_points_enabled,
+  ),
 });

@@ -22,5 +22,9 @@ CREATE TABLE developer_settings
   -- Local testing (fork): unlimited building queue whose entries wait for resources
   is_waiting_building_queue_enabled INTEGER NOT NULL DEFAULT 0 CHECK (is_waiting_building_queue_enabled IN (0, 1)),
   -- Local testing (fork): Romans get a single building slot like other tribes
-  is_single_building_queue_enabled INTEGER NOT NULL DEFAULT 0 CHECK (is_single_building_queue_enabled IN (0, 1))
+  is_single_building_queue_enabled INTEGER NOT NULL DEFAULT 0 CHECK (is_single_building_queue_enabled IN (0, 1)),
+  -- Local testing (fork): the hero produces no resources
+  is_hero_production_disabled INTEGER NOT NULL DEFAULT 0 CHECK (is_hero_production_disabled IN (0, 1)),
+  -- Local testing (fork): starting CP and village 2 CP follow the Travian table for the server speed
+  is_travian_village_culture_points_enabled INTEGER NOT NULL DEFAULT 0 CHECK (is_travian_village_culture_points_enabled IN (0, 1))
 ) STRICT;

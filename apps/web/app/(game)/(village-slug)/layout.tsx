@@ -45,6 +45,7 @@ import { parseResourcesFromRFC } from '@pillage-first/utils/map';
 import type { Route } from '@react-router/types/app/(game)/(village-slug)/+types/layout';
 import { ConstructionQueue } from 'app/(game)/(village-slug)/components/construction-queue';
 import { DeveloperToolsButton } from 'app/(game)/(village-slug)/components/developer-tools-button';
+import { GameClockPopover } from 'app/(game)/(village-slug)/components/game-clock-popover';
 import { PreferencesUpdater } from 'app/(game)/(village-slug)/components/preferences-updater';
 import { ResourceCounter } from 'app/(game)/(village-slug)/components/resource-counter';
 import { Resources } from 'app/(game)/(village-slug)/components/resources';
@@ -210,12 +211,12 @@ const VillageOverviewDesktopItem = () => {
 
 const MobileCulturePointsProgress = () => {
   const { t } = useTranslation();
-  const { progress } = useCulturePointsProgress();
+  const { progress, dailyProduction } = useCulturePointsProgress();
   const percentage = Math.floor(progress);
 
   return (
     <span
-      title={t('Culture points progress')}
+      title={`${t('Culture points progress')} (+${(dailyProduction / 24).toFixed(1)}/h)`}
       className="inline-flex items-center justify-between gap-0.5 bg-background dark:bg-muted px-0.5 absolute bottom-0 left-8 h-4 min-w-9 rounded-full border border-[#f1f1f1] dark:border-border shadow-md"
     >
       <span
@@ -241,7 +242,8 @@ const MobileCulturePointsProgress = () => {
 
 const DesktopCulturePointsProgress = () => {
   const { t } = useTranslation();
-  const { progress } = useCulturePointsProgress();
+  const { progress, availableCulturePoints, nextRequirement, dailyProduction } =
+    useCulturePointsProgress();
 
   return (
     <span
@@ -255,6 +257,16 @@ const DesktopCulturePointsProgress = () => {
       />
       <span className="text-foreground text-sm tabular-nums">
         {Math.floor(progress)}%
+      </span>
+      {/* Local testing (fork): CP stock and production per hour */}
+      <span
+        className="text-muted-foreground text-xs tabular-nums whitespace-nowrap"
+        title={t(
+          'Culture points: current / needed for the next village, production per hour',
+        )}
+      >
+        {formatNumber(Math.floor(availableCulturePoints))}/
+        {formatNumber(nextRequirement)} · +{(dailyProduction / 24).toFixed(1)}/h
       </span>
     </span>
   );
@@ -792,6 +804,9 @@ const TopNavigation = ({ onDeveloperToolsToggle }: TopNavigationProps) => {
               </ul>
             </nav>
             <div className="flex flex-1 justify-end gap-2">
+              <Suspense fallback={null}>
+                <GameClockPopover />
+              </Suspense>
               <DesktopPopulation />
               <Suspense fallback={null}>
                 <DesktopCulturePointsProgress />

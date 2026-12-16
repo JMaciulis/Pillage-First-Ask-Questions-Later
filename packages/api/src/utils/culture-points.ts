@@ -8,6 +8,7 @@ import { villageCulturePointsDtoSchema } from '@pillage-first/types/dtos/village
 import { buildingFieldSchema } from '@pillage-first/types/models/building-field';
 import { culturePointsRequirementSpeedSchema } from '@pillage-first/types/models/server';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
+import { getTravianSecondVillageCulturePoints } from './local-testing-settings';
 import { numberSchema } from './zod/primitive-schemas';
 
 const villageCulturePointsRequirementRowSchema = z.strictObject({
@@ -190,17 +191,22 @@ export const getPlayerCulturePointsRequirementContext = (
       schema: villageCulturePointsRequirementRowSchema,
     })!;
 
+  const secondVillageRequirement =
+    getTravianSecondVillageCulturePoints(database);
+
   return {
     villageCount,
     currentVillageCulturePointsRequirement:
       calculateCulturePointsRequirementForVillageCount(
         villageCount,
         culturePointsRequirementSpeed,
+        secondVillageRequirement,
       ),
     nextVillageCulturePointsRequirement:
       calculateCulturePointsRequirementForVillageCount(
         villageCount + pendingVillageCount + 1,
         culturePointsRequirementSpeed,
+        secondVillageRequirement,
       ),
   };
 };
