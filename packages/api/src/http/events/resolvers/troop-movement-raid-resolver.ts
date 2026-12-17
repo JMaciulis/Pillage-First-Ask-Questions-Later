@@ -12,6 +12,13 @@ import {
   selectVillageIdByTileIdQuery,
 } from '../../../queries/village-queries';
 import { stealResourcesFromTarget } from '../../../utils/combat';
+import { addRaidedLoot } from '../../../utils/raided-total';
+import {
+  isScoutingMovement,
+  isTravisimCombatEnabled,
+  resolveTravisimRaid,
+  resolveTravisimScouting,
+} from '../../../utils/travisim-combat';
 import {
   getMovementDuration,
   getTravelDuration,
@@ -26,6 +33,24 @@ const resolveRaidMovement: Resolver<GameEvent<'troopMovementRaid'>> = (
   createEvents,
 ) => {
   const { villageId, resolvesAt, troops, originTileId, targetTileId } = args;
+
+  // Local testing (fork): TraviSim combat and scouting
+  if (isTravisimCombatEnabled(database)) {
+    if (isScoutingMovement(args)) {
+      resolveTravisimScouting(database, createEvents, args);
+    } else {
+      resolveTravisimRaid(database, createEvents, args);
+    }
+    const playerVillageIds = database.selectValues({
+      sql: selectPlayerVillageIdByTileIdQuery,
+      bind: { $tile_id: targetTileId, $player_id: PLAYER_ID },
+      schema: villageSchema.shape.id,
+    });
+    return {
+      affectedVillageIds: [villageId, ...playerVillageIds],
+      affectedTileIds: [originTileId, targetTileId],
+    };
+  }
 
   let crannyCapacity = 0;
 
@@ -65,6 +90,8 @@ const resolveRaidMovement: Resolver<GameEvent<'troopMovementRaid'>> = (
     calculateTotalCarryCapacity(troops),
     crannyCapacity,
   );
+  // Local testing (fork): the top bar's raided total
+  addRaidedLoot(database, villageId, loot);
 
   createEvents<'troopMovementReturn'>(database, {
     villageId,

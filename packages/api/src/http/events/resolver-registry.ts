@@ -1,6 +1,7 @@
 import type { GameEventType } from '@pillage-first/types/models/game-event';
 import type { EventResolver } from './resolver';
 import { animalCageProductionResolver } from './resolvers/animal-cage-production-resolver';
+import { buildOrderActionCheckResolver } from './resolvers/build-order-action-check-resolver';
 import { buildingConstructionResolver } from './resolvers/building-construction-resolver';
 import { buildingDestructionResolver } from './resolvers/building-destruction-resolver';
 import { buildingLevelChangeResolver } from './resolvers/building-level-change-resolver';
@@ -52,6 +53,7 @@ const gameEventResolvers: GameEventResolverMap = {
   tradeRoute: tradeRouteResolver,
   scheduledBuildingUpgradeWait: scheduledBuildingUpgradeWaitResolver,
   npcTrade: npcTradeResolver,
+  buildOrderActionCheck: buildOrderActionCheckResolver,
 };
 
 export const getEventResolver = <T extends GameEventType>(

@@ -51,4 +51,8 @@ export const tilesCacheKey = 'tiles';
 export const troopMovementsCacheKey = 'troop-movements';
 export const trapperCagesCacheKey = 'trapper-cages';
 export const culturePointsCacheKey = 'culture-points';
+// Local testing (fork): total loot of the player's raids
+export const raidedTotalCacheKey = 'raided-total';
+// Local testing (fork): the imported build order's waiting actions
+export const actionQueueCacheKey = 'action-queue';
 export const tradeRoutesCacheKey = 'trade-routes';

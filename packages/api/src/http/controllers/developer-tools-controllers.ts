@@ -8,6 +8,10 @@ import { resourceSchema } from '@pillage-first/types/models/resource';
 import { tileIdSchema } from '@pillage-first/types/models/tile';
 import { materializeHeroAdventurePointsAt } from '../../utils/adventures';
 import {
+  actionQueueEntrySchema,
+  getActionQueue,
+} from '../../utils/build-order-actions';
+import {
   buildOrderEntrySchema,
   importBuildOrder,
 } from '../../utils/build-order-import';
@@ -430,6 +434,26 @@ export const adjustVillageLoyalty = createController(
 
 // Local testing (fork): load a TraviSim build order into the village's
 // waiting building queue. Turns on the waiting queue and the single Roman slot.
+// Local testing (fork): the imported build order's waiting actions (research,
+// training, raids, scouting, trades, quest claims) for the action queue.
+export const getVillageActionQueue = createController(
+  '/developer/villages/:villageId/action-queue',
+  {
+    summary: 'Get the waiting actions of the imported TraviSim build order',
+    requestParams: {
+      path: z.strictObject({
+        villageId: z.coerce.number().int().positive(),
+      }),
+    },
+    response: z.strictObject({
+      total: z.number(),
+      entries: z.array(actionQueueEntrySchema),
+    }),
+  },
+)(({ database, path: { villageId } }) => {
+  return getActionQueue(database, villageId, 30);
+});
+
 export const importVillageBuildOrder = createController(
   '/developer/villages/:villageId/build-order',
   'post',
@@ -444,11 +468,14 @@ export const importVillageBuildOrder = createController(
       orders: z.array(buildOrderEntrySchema),
       // travisim-build-order/2: the sim has PF's hero production
       hero: z.boolean().optional(),
+      // travisim-build-order/4: the Pillage First seed the run played on
+      seed: z.string().optional(),
     }),
     response: z.strictObject({
       scheduled: z.number(),
       quests: z.number(),
       trades: z.number(),
+      actions: z.number(),
       skipped: z.array(
         z.strictObject({
           index: z.number(),
@@ -461,11 +488,14 @@ export const importVillageBuildOrder = createController(
         .nullable(),
     }),
   },
-)(({ database, path: { villageId }, body: { orders, hero } }) => {
+)(({ database, path: { villageId }, body: { orders, hero, seed } }) => {
   let result: ReturnType<typeof importBuildOrder> | undefined;
 
   database.transaction((db) => {
-    result = importBuildOrder(db, villageId, orders, { hero: hero === true });
+    result = importBuildOrder(db, villageId, orders, {
+      hero: hero === true,
+      seed,
+    });
   });
 
   triggerKick();

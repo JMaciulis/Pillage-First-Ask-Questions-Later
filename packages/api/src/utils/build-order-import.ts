@@ -5,6 +5,11 @@ import type { DbFacade } from '@pillage-first/utils/facades/database';
 import { scheduleBuildingUpgradeForVillage } from '../http/controllers/scheduled-building-upgrades-controllers';
 import { selectScheduledBuildingVirtualLevelQuery } from '../queries/scheduled-building-upgrades-queries';
 import {
+  addBuildOrderAction,
+  clearBuildOrderActions,
+  makeDueBuildOrderActions,
+} from './build-order-actions';
+import {
   addBuildOrderQuest,
   addBuildOrderTrade,
   claimDueBuildOrderQuests,
@@ -17,6 +22,7 @@ import {
   setHeroProductionDisabled,
   setTravianVillageCulturePoints,
 } from './local-testing-settings';
+import { setTravisimCombatEnabled } from './travisim-combat';
 import { nullableBuildingLevelSchema } from './zod/building-schemas';
 
 // Local testing (fork): load a build order exported from TraviSim
@@ -24,7 +30,17 @@ import { nullableBuildingLevelSchema } from './zod/building-schemas';
 // waiting building queue of one village.
 
 export const buildOrderEntrySchema = z.looseObject({
-  type: z.enum(['upgrade', 'settler', 'celebration', 'quest', 'trade']),
+  type: z.enum([
+    'upgrade',
+    'settler',
+    'celebration',
+    'quest',
+    'trade',
+    'research',
+    'train',
+    'raid',
+    'scout',
+  ]),
   // TraviSim name, like "wood_2", "main_building" or "warehouse_2"
   name: z.string().optional(),
   pf: buildingIdSchema.optional(),
@@ -39,6 +55,14 @@ export const buildOrderEntrySchema = z.looseObject({
   sell: z.enum(['wood', 'clay', 'iron', 'crop']).optional(),
   buy: z.enum(['wood', 'clay', 'iron', 'crop']).optional(),
   give: z.int().positive().optional(),
+  // Units and troop movements (travisim-build-order/4): Pillage First unit id,
+  // amount to train, target tile and {unitId: amount} sent
+  pfUnit: z.string().optional(),
+  count: z.int().positive().optional(),
+  tile: z.int().positive().optional(),
+  what: z.enum(['resources', 'defences']).optional(),
+  troops: z.record(z.string(), z.int().positive()).optional(),
+  tick: z.number().optional(),
 });
 
 export type BuildOrderEntry = z.infer<typeof buildOrderEntrySchema>;
@@ -49,6 +73,8 @@ export type BuildOrderImportResult = {
   quests: number;
   // NPC trades waiting for their turn
   trades: number;
+  // research, training, raids and scouting waiting for their turn
+  actions: number;
   // already-built: Pillage First already has this level (its villages start
   // with some buildings); unsupported: settlers and celebrations, for now
   skipped: {
@@ -85,12 +111,13 @@ export const importBuildOrder = (
   database: DbFacade,
   villageId: number,
   orders: BuildOrderEntry[],
-  { hero = false }: { hero?: boolean } = {},
+  { hero = false, seed }: { hero?: boolean; seed?: string } = {},
 ): BuildOrderImportResult => {
   const result: BuildOrderImportResult = {
     scheduled: 0,
     quests: 0,
     trades: 0,
+    actions: 0,
     skipped: [],
     stoppedAt: null,
   };
@@ -119,6 +146,26 @@ export const importBuildOrder = (
 
   // Saved first: the first upgrade can start (and be logged) during the import
   saveBuildOrderImport(database, villageId, importedAt, orders);
+  clearBuildOrderActions(database, villageId);
+
+  // Raids and scouting need the same neighbours as the sim: same seed
+  const hasMovements = orders.some(
+    ({ type }) => type === 'raid' || type === 'scout',
+  );
+  if (hasMovements) {
+    const worldSeed = database.selectValue({
+      sql: 'SELECT seed FROM servers LIMIT 1;',
+      schema: z.string(),
+    });
+    if (seed !== undefined && worldSeed !== seed) {
+      result.stoppedAt = {
+        index: 0,
+        reason: `the file was played on seed ${seed}, this world has seed ${worldSeed}: create a world with seed ${seed}`,
+      };
+      return result;
+    }
+    setTravisimCombatEnabled(database, true);
+  }
 
   const findFieldId = (
     order: BuildOrderEntry,
@@ -177,6 +224,7 @@ export const importBuildOrder = (
         orderIndex: index,
         questId: order.quest,
         afterStarted: result.scheduled,
+        simTick: order.tick ?? null,
       });
       result.quests += 1;
       continue;
@@ -196,11 +244,32 @@ export const importBuildOrder = (
         buy: order.buy === 'crop' ? 'wheat' : order.buy,
         give: order.give,
         afterStarted: result.scheduled,
+        simTick: order.tick ?? null,
       });
       result.trades += 1;
       // A trade before any build is running is made right away, before the
       // next upgrade is queued (and maybe started)
       makeDueBuildOrderTrades(database, createEvents, villageId, importedAt);
+      continue;
+    }
+
+    if (
+      order.type === 'research' ||
+      order.type === 'train' ||
+      order.type === 'raid' ||
+      order.type === 'scout'
+    ) {
+      // Run once the upgrades before it have started and PF can do it
+      addBuildOrderAction(database, {
+        villageId,
+        orderIndex: index,
+        type: order.type,
+        // Without the sim's village numbers: thousands of raids would carry them all
+        data: { ...order, sim: undefined },
+        afterStarted: result.scheduled,
+        simTick: order.tick ?? null,
+      });
+      result.actions += 1;
       continue;
     }
 
@@ -284,6 +353,7 @@ export const importBuildOrder = (
   // Quests the sim claimed at the start (or after upgrades that already began)
   claimDueBuildOrderQuests(database, villageId, importedAt);
   makeDueBuildOrderTrades(database, createEvents, villageId, importedAt);
+  makeDueBuildOrderActions(database, createEvents, villageId, importedAt);
 
   return result;
 };

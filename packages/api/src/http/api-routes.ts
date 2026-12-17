@@ -12,6 +12,7 @@ import {
   adjustCulturePoints,
   adjustVillageLoyalty,
   getDeveloperSettings,
+  getVillageActionQueue,
   getVillageBuildOrderComparison,
   importVillageBuildOrder,
   incrementHeroAdventurePoints,
@@ -158,6 +159,7 @@ import {
   getOccupiableOasisInRange,
   getVillageBySlug,
   getVillageCulturePoints,
+  getVillageRaidedTotal,
   rearrangeBuildingFields,
 } from './controllers/village-controllers';
 import { getArtifactsAroundVillage } from './controllers/world-items-controllers';
@@ -172,6 +174,7 @@ export const apiRoutes = [
   createRoute(getDeveloperSettings),
   createRoute(updateDeveloperSettings),
   createRoute(updateVillageResources),
+  createRoute(getVillageActionQueue),
   createRoute(importVillageBuildOrder),
   createRoute(getVillageBuildOrderComparison),
   createRoute(adjustCulturePoints),
@@ -249,6 +252,7 @@ export const apiRoutes = [
   // Villages
   createRoute(getVillageBySlug),
   createRoute(getVillageCulturePoints),
+  createRoute(getVillageRaidedTotal),
   createRoute(getVillageCelebration),
   createRoute(startVillageCelebration),
   createRoute(getVillageStorage),

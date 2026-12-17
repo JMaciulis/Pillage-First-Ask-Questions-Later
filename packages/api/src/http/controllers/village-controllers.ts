@@ -24,6 +24,7 @@ import {
   getPlayerCulturePointsRequirementContext,
   updatePlayerCulturePointsAt,
 } from '../../utils/culture-points';
+import { getPlayerRaidedTotal } from '../../utils/raided-total';
 import { getVillagePlayerId } from '../../utils/village';
 import { numberSchema } from '../../utils/zod/primitive-schemas';
 import { createController } from '../controller';
@@ -144,6 +145,30 @@ export const getVillageCulturePoints = createController(
     playerCulturePointsProduction,
     ...getPlayerCulturePointsRequirementContext(database, playerId),
   });
+});
+
+// Local testing (fork): everything this village's player has stolen in raids
+// (a running total: PF keeps only the newest 1000 reports).
+export const getVillageRaidedTotal = createController(
+  '/villages/:villageId/raided-total',
+  {
+    summary: 'Get the total loot of all raids sent by the village owner',
+    requestParams: {
+      path: z.strictObject({
+        villageId: z.coerce.number(),
+      }),
+    },
+    response: z.strictObject({
+      raids: z.number(),
+      loot: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+      total: z.number(),
+    }),
+  },
+)(({ database, path: { villageId } }) => {
+  return getPlayerRaidedTotal(
+    database,
+    getVillagePlayerId(database, villageId),
+  );
 });
 
 export const rearrangeBuildingFields = createController(

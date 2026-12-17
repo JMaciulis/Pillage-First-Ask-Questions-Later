@@ -46,6 +46,10 @@ import { pushGameWorldCreated } from 'app/instrumentation/product-events';
 import { reportError } from 'app/instrumentation/report-error';
 import { invalidateQueries } from 'app/utils/react-query';
 
+// Local testing (fork): the seed of TraviSim's bundled neighbours file
+// (travisim/data/neighbours-23223ca711-gauls-3x.json)
+export const TRAVISIM_SEED = '23223ca711';
+
 const createServerFormSchema = z.strictObject({
   seed: z.string().min(1, { error: 'Seed is required' }),
   name: z.string().min(1, { error: 'Server name is required' }),
@@ -203,7 +207,8 @@ export const CreateNewGameWorldForm = () => {
       seed: '',
       name: '',
       configuration: {
-        speed: '1',
+        // Local testing (fork): TraviSim's runs use 3x
+        speed: '3',
         mapSize: '100',
       },
       playerConfiguration: {
@@ -236,7 +241,9 @@ export const CreateNewGameWorldForm = () => {
     const adjective = npcVillageNameAdjectives[adjectiveIndex];
     const noun = npcVillageNameNouns[nounIndex];
 
-    form.setValue('seed', generateSeed());
+    // Local testing (fork): TraviSim's neighbours come from this seed, so new
+    // worlds use it unless you randomize it
+    form.setValue('seed', TRAVISIM_SEED);
     form.setValue('name', `${adjective}${noun}`);
   }, [form]);
 

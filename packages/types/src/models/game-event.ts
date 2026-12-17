@@ -170,6 +170,7 @@ export const gameEventTypeSchema = z.enum([
   'tradeRoute',
   'scheduledBuildingUpgradeWait',
   'npcTrade',
+  'buildOrderActionCheck',
 ]);
 
 export const troopMovementTypeSchema = gameEventTypeSchema.extract([
@@ -210,6 +211,8 @@ export type GameEventTypeToEventArgsMap<T extends GameEventType> = {
   scheduledBuildingUpgradeWait: ScheduledBuildingUpgradeWaitEvent &
     VillageGameEvent;
   npcTrade: NpcTradeEvent & VillageGameEvent;
+  // Local testing (fork): TraviSim actions waiting to run try again
+  buildOrderActionCheck: VillageGameEvent;
 }[T];
 
 export type TroopMovementEvent =
