@@ -9,6 +9,7 @@
 // comparison with the sim.
 
 import { z } from 'zod';
+import { PLAYER_ID } from '@pillage-first/game-assets/player';
 import { getUnitDefinition } from '@pillage-first/game-assets/utils/units';
 import {
   type Resource,
@@ -17,7 +18,14 @@ import {
 import { type UnitId, unitIdSchema } from '@pillage-first/types/models/unit';
 import type { DbFacade } from '@pillage-first/utils/facades/database';
 import type { CreateEvents } from '../http/events/resolver';
+import { selectTribeByVillageId } from '../queries/village-queries';
 import { getActionReplayStart, runBuildOrderTrade } from './build-order-log';
+import { startCelebration } from './celebration';
+import { getMerchantAmount, getVillageMerchantStats } from './marketplace';
+import {
+  calculateResourceSiteResourcesAt,
+  subtractResourceSiteResourcesAt,
+} from './resource-site';
 import { getVillageTileId } from './village';
 
 export const BUILD_ORDER_ACTION_TYPES = [
@@ -25,6 +33,11 @@ export const BUILD_ORDER_ACTION_TYPES = [
   'train',
   'raid',
   'scout',
+  // travisim-empire/1: several cities
+  'settler',
+  'celebration',
+  'found',
+  'ship',
 ] as const;
 
 export type BuildOrderActionType = (typeof BUILD_ORDER_ACTION_TYPES)[number];
@@ -110,7 +123,60 @@ const actionDataSchema = z.looseObject({
   what: z.enum(['resources', 'defences']).optional(),
   troops: troopsDataSchema.optional(),
   name: z.string().optional(),
+  // ship: target city number and what the sim's merchants carried
+  to: z.int().positive().optional(),
+  resources: z.record(z.string(), z.number()).optional(),
+  // found: where (for the action queue)
+  x: z.number().optional(),
+  y: z.number().optional(),
 });
+
+// TraviSim sends 750 of each resource with the settlers; Pillage First's new
+// village starts with 750 of each out of nothing, so the replay takes them
+// from the sending village instead
+const FOUNDING_RESOURCES = [750, 750, 750, 750] as const;
+
+const sumOf = (amounts: number[]): number => {
+  let total = 0;
+  for (const amount of amounts) {
+    total += amount;
+  }
+  return total;
+};
+
+const SETTLER_BY_TRIBE: Record<string, UnitId> = {
+  romans: 'ROMAN_SETTLER',
+  gauls: 'GAUL_SETTLER',
+  teutons: 'TEUTONIC_SETTLER',
+  egyptians: 'EGYPTIAN_SETTLER',
+  huns: 'HUN_SETTLER',
+};
+
+const settlerOf = (database: DbFacade, villageId: number): UnitId => {
+  const tribe = database.selectValue({
+    sql: selectTribeByVillageId,
+    bind: { $village_id: villageId },
+    schema: z.string(),
+  })!;
+  return SETTLER_BY_TRIBE[tribe];
+};
+
+// The village of TraviSim city `city` of the imported file, once founded
+export const getBuildOrderCityVillageId = (
+  database: DbFacade,
+  city: number,
+): number | null => {
+  if (!tableExists(database, 'build_order_cities')) {
+    return null;
+  }
+  return (
+    database.selectValue({
+      sql: 'SELECT village_id FROM build_order_cities WHERE city = $city;',
+      bind: { $city: city },
+      schema: z.number().nullable(),
+    }) ?? null
+  );
+};
 
 class Wait extends Error {}
 
@@ -187,9 +253,102 @@ const runAction = (
     return;
   }
 
-  if (type === 'train') {
-    const unitId = data.pfUnit!;
-    const { buildingId, durationEffectId } = trainingBuilding(unitId);
+  if (type === 'celebration') {
+    // TraviSim's small celebration (throws while one runs or it can't be paid)
+    startCelebration(database, villageId, PLAYER_ID, 'small', timestamp);
+    return;
+  }
+
+  if (type === 'found') {
+    const settler = settlerOf(database, villageId);
+    if (troopsAtHome(database, tileId, settler) < 3) {
+      throw new Wait('waiting for 3 settlers at home');
+    }
+    const r = calculateResourceSiteResourcesAt(database, tileId, timestamp);
+    if (
+      [r.currentWood, r.currentClay, r.currentIron, r.currentWheat].some(
+        (amount, i) => amount < FOUNDING_RESOURCES[i],
+      )
+    ) {
+      throw new Wait('waiting for 750 of each resource for the new village');
+    }
+    // Pillage First checks culture points and the tile
+    createEvents<'troopMovementFindNewVillage'>(database, {
+      type: 'troopMovementFindNewVillage',
+      villageId,
+      troops: [{ unitId: settler, amount: 3, tileId, sourceTileId: tileId }],
+      originTileId: tileId,
+      targetTileId: data.tile!,
+      startsAt: timestamp,
+    });
+    subtractResourceSiteResourcesAt(
+      database,
+      tileId,
+      timestamp,
+      () => FOUNDING_RESOURCES,
+    );
+    return;
+  }
+
+  if (type === 'ship') {
+    const targetVillageId = getBuildOrderCityVillageId(database, data.to!);
+    if (targetVillageId === null) {
+      throw new Wait(`waiting for city ${data.to} to be founded`);
+    }
+    const { merchant, marketplaceLevel, usedMerchantAmount } =
+      getVillageMerchantStats(database, villageId);
+    const free = marketplaceLevel - usedMerchantAmount;
+    if (free <= 0) {
+      throw new Wait('waiting for free merchants');
+    }
+    // The sim's amounts, or what this village has and its free merchants carry
+    const r = calculateResourceSiteResourcesAt(database, tileId, timestamp);
+    const wanted = data.resources ?? {};
+    const keys = ['wood', 'clay', 'iron', 'crop'] as const;
+    const have = [r.currentWood, r.currentClay, r.currentIron, r.currentWheat];
+    let amounts = keys.map((k, i) =>
+      Math.max(0, Math.min(Math.floor(wanted[k] ?? 0), Math.floor(have[i]))),
+    );
+    let total = sumOf(amounts);
+    const capacity = free * merchant.merchantCapacity;
+    if (total > capacity) {
+      amounts = amounts.map((a) => Math.floor((a * capacity) / total));
+      total = sumOf(amounts);
+    }
+    if (total === 0) {
+      throw new Wait('waiting for resources to ship');
+    }
+    const resources = {
+      wood: amounts[0],
+      clay: amounts[1],
+      iron: amounts[2],
+      wheat: amounts[3],
+    };
+    createEvents<'resourceTransfer'>(database, {
+      type: 'resourceTransfer',
+      villageId,
+      targetVillageId,
+      originTileId: tileId,
+      targetTileId: getVillageTileId(database, targetVillageId),
+      resources,
+      merchantAmount: getMerchantAmount(resources, merchant.merchantCapacity),
+      repeatRemaining: 0,
+      repeatResources: resources,
+      startsAt: timestamp,
+    });
+    return;
+  }
+
+  if (type === 'train' || type === 'settler') {
+    const unitId =
+      type === 'settler' ? settlerOf(database, villageId) : data.pfUnit!;
+    const { buildingId, durationEffectId } =
+      type === 'settler'
+        ? ({
+            buildingId: 'RESIDENCE',
+            durationEffectId: 'residenceTrainingDuration',
+          } as const)
+        : trainingBuilding(unitId);
     // After what this building is training already, like the training queue
     const queueEnd = database.selectValue({
       sql: `
@@ -208,7 +367,7 @@ const runAction = (
       type: 'troopTraining',
       villageId,
       unitId,
-      amount: data.count!,
+      amount: type === 'settler' ? 1 : data.count!,
       buildingId,
       durationEffectId,
       batchId: `travisim-${timestamp}-${unitId}`,
@@ -624,8 +783,21 @@ export const getActionQueue = (
         orderIndex: row.orderIndex,
         type: row.type,
         unitId: unit,
-        count: data.count ?? (data.troops ? countTroops(data.troops) : null),
-        targetName: typeof data.name === 'string' ? data.name : null,
+        count:
+          data.count ??
+          (data.troops
+            ? countTroops(data.troops)
+            : data.resources
+              ? countTroops(data.resources)
+              : null),
+        targetName:
+          typeof data.name === 'string'
+            ? data.name
+            : row.type === 'found'
+              ? `${data.x}|${data.y}`
+              : row.type === 'ship'
+                ? `${data.to}`
+                : null,
         what: data.what ?? null,
         simTick: row.simTick,
         lastError: row.lastError,
