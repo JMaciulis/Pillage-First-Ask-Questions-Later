@@ -7,6 +7,7 @@ import type { PlayableTribe } from '@pillage-first/types/models/tribe';
 import { createDbFacade } from '@pillage-first/utils/facades/database';
 import { migrateAndSeed } from '../db';
 import { exportNeighbours } from './neighbour-export';
+import { exportTiles } from './tile-export';
 
 type SeedNeighbourExportArgs = {
   seed: string;
@@ -47,6 +48,37 @@ export const exportSeedNeighbours = async ({
       radius,
       timestamp: Date.now(),
     });
+  } finally {
+    oo1Db.close();
+  }
+};
+
+// Same world as above, but every map tile around the player's village
+// ("pf-tiles/1", see tile-export.ts).
+export const exportSeedTiles = async ({
+  seed,
+  tribe,
+  speed,
+  mapSize,
+  radius,
+}: SeedNeighbourExportArgs) => {
+  const sqlite3 = await sqlite3InitModule();
+  const oo1Db = new sqlite3.oo1.DB(':memory:', 'c');
+  const database = createDbFacade(oo1Db);
+  const server: Server = {
+    id: 'travisim-export',
+    slug: 's-travisim',
+    name: 'TraviSim export',
+    seed,
+    version: '0.0.0',
+    createdAt: Date.now(),
+    playerConfiguration: { name: 'Player', tribe },
+    configuration: { mapSize, speed, culturePointsRequirementSpeed: 1 },
+  };
+
+  try {
+    migrateAndSeed(database, server);
+    return exportTiles(database, { radius });
   } finally {
     oo1Db.close();
   }
