@@ -3,8 +3,10 @@ import { GiCrossedSwords, GiSpyglass } from 'react-icons/gi';
 import {
   LuArrowLeftRight,
   LuGraduationCap,
+  LuPartyPopper,
   LuScroll,
   LuSwords,
+  LuTent,
 } from 'react-icons/lu';
 import { useActionQueue } from 'app/(game)/(village-slug)/hooks/use-action-queue';
 
@@ -25,7 +27,13 @@ const ActionIcon = ({ type }: { type: Entry['type'] }) => {
     case 'scout':
       return <GiSpyglass className={className} />;
     case 'trade':
+    case 'ship':
       return <LuArrowLeftRight className={className} />;
+    case 'settler':
+    case 'found':
+      return <LuTent className={className} />;
+    case 'celebration':
+      return <LuPartyPopper className={className} />;
     default:
       return <LuScroll className={className} />;
   }
@@ -66,6 +74,27 @@ const ActionText = ({ entry }: { entry: Entry }) => {
             count: entry.count,
             sell: entry.sell,
             buy: entry.buy,
+          })}
+        </>
+      );
+    case 'settler':
+      return <>{t('Train 1 settler')}</>;
+    case 'celebration':
+      return <>{t('Small celebration')}</>;
+    case 'found':
+      return (
+        <>
+          {t('Found a village at {{target}}', {
+            target: entry.targetName ?? '?',
+          })}
+        </>
+      );
+    case 'ship':
+      return (
+        <>
+          {t('Send {{count}} resources to city {{target}}', {
+            count: entry.count,
+            target: entry.targetName ?? '?',
           })}
         </>
       );

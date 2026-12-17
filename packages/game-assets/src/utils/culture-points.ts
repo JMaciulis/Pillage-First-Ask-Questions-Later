@@ -78,15 +78,31 @@ export const TRAVIAN_CULTURE_POINTS_BY_SPEED = {
   { starting: number; secondVillage: number }
 >;
 
+// Local testing (fork): Travian's CP to found village N (index N) by server
+// speed, like TraviSim. Used for village 3 and up when the "Travian CP for
+// village 2" developer setting is on.
+export const TRAVIAN_VILLAGE_CULTURE_POINTS_BY_SPEED = {
+  1: [0, 0, 2000, 8000, 20000, 39000, 65000, 99000, 141000, 191000, 251000],
+  2: [0, 0, 800, 3900, 10000, 19400, 32400, 49300, 70300, 95500, 125300],
+  3: [0, 0, 500, 2600, 6700, 12900, 21600, 32900, 46900, 63700, 83500],
+  5: [0, 0, 300, 1600, 4000, 7800, 13000, 19700, 28100, 38200, 50100],
+  10: [0, 0, 200, 800, 2000, 3900, 6500, 9900, 14100, 19100, 25100],
+} satisfies Record<Server['configuration']['speed'], number[]>;
+
 export const PILLAGE_FIRST_STARTING_CULTURE_POINTS = 500;
 
 export const calculateCulturePointsRequirementForVillageCount = (
   villageCount: number,
   speed: CulturePointsRequirementSpeed,
   secondVillageRequirement?: number,
+  travianTable?: readonly number[],
 ): number => {
   if (villageCount <= 1) {
     return 0;
+  }
+
+  if (travianTable !== undefined && villageCount < travianTable.length) {
+    return travianTable[villageCount];
   }
 
   if (villageCount === 2 && secondVillageRequirement !== undefined) {

@@ -3,6 +3,7 @@ import { PLAYER_ID } from '@pillage-first/game-assets/player';
 import {
   PILLAGE_FIRST_STARTING_CULTURE_POINTS,
   TRAVIAN_CULTURE_POINTS_BY_SPEED,
+  TRAVIAN_VILLAGE_CULTURE_POINTS_BY_SPEED,
 } from '@pillage-first/game-assets/utils/culture-points';
 import { heroResourceToProduceSchema } from '@pillage-first/types/models/hero';
 import { speedSchema } from '@pillage-first/types/models/server';
@@ -85,6 +86,27 @@ export const getTravianSecondVillageCulturePoints = (
   }
 
   return TRAVIAN_CULTURE_POINTS_BY_SPEED[row.speed].secondVillage;
+};
+
+// The whole Travian table (village 3 and up too), or undefined when the
+// "Travian CP for village 2" setting is off
+export const getTravianVillageCulturePointsTable = (
+  database: DbFacade,
+): readonly number[] | undefined => {
+  const row = database.selectObject({
+    sql: `
+      SELECT
+        (SELECT is_travian_village_culture_points_enabled FROM developer_settings LIMIT 1) AS enabled,
+        (SELECT speed FROM servers LIMIT 1) AS speed;
+    `,
+    schema: z.strictObject({ enabled: numberSchema, speed: speedSchema }),
+  });
+
+  if (row?.enabled !== 1) {
+    return undefined;
+  }
+
+  return TRAVIAN_VILLAGE_CULTURE_POINTS_BY_SPEED[row.speed];
 };
 
 // Switching on also swaps Pillage First's 500 starting CP for Travian's

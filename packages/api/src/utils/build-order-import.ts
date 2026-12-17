@@ -40,6 +40,9 @@ export const buildOrderEntrySchema = z.looseObject({
     'train',
     'raid',
     'scout',
+    // travisim-empire/1
+    'found',
+    'ship',
   ]),
   // TraviSim name, like "wood_2", "main_building" or "warehouse_2"
   name: z.string().optional(),
@@ -63,6 +66,13 @@ export const buildOrderEntrySchema = z.looseObject({
   what: z.enum(['resources', 'defences']).optional(),
   troops: z.record(z.string(), z.int().positive()).optional(),
   tick: z.number().optional(),
+  // travisim-empire/1: the TraviSim city that gave the order (1 = the
+  // starting village), the city a "found" entry became, and "ship" entries'
+  // target city and resources
+  city: z.int().positive().optional(),
+  newCity: z.int().positive().nullable().optional(),
+  to: z.int().positive().optional(),
+  resources: z.record(z.string(), z.number()).optional(),
 });
 
 export type BuildOrderEntry = z.infer<typeof buildOrderEntrySchema>;
@@ -107,11 +117,137 @@ const selectVillageFields = (database: DbFacade, villageId: number) =>
     schema: fieldRowSchema,
   });
 
+const ensureBuildOrderCitiesTable = (database: DbFacade): void => {
+  database.exec({
+    sql: `
+      CREATE TABLE IF NOT EXISTS build_order_cities (
+        city INTEGER PRIMARY KEY,
+        tile_id INTEGER,
+        village_id INTEGER,
+        founded_at INTEGER,
+        import_result TEXT,
+        imported_at INTEGER NOT NULL,
+        orders TEXT NOT NULL
+      );
+    `,
+  });
+};
+
+// travisim-empire/1: keep the other cities' orders until Pillage First
+// founds a village on their tile (see importFoundedCityBuildOrder)
+const saveEmpireCities = (
+  database: DbFacade,
+  villageId: number,
+  importedAt: number,
+  orders: BuildOrderEntry[],
+): BuildOrderEntry[] => {
+  ensureBuildOrderCitiesTable(database);
+  database.exec({ sql: 'DELETE FROM build_order_cities;' });
+  const byCity = new Map<number, BuildOrderEntry[]>();
+  const tileOf = new Map<number, number>();
+  for (const order of orders) {
+    const city = order.city ?? 1;
+    byCity.set(city, [...(byCity.get(city) ?? []), order]);
+    if (order.type === 'found' && order.newCity && order.tile !== undefined) {
+      tileOf.set(order.newCity, order.tile);
+    }
+  }
+  for (const [city, cityOrders] of byCity) {
+    if (city === 1) {
+      continue;
+    }
+    database.exec({
+      sql: `
+        INSERT INTO build_order_cities (city, tile_id, village_id, imported_at, orders)
+        VALUES ($city, $tile_id, NULL, $imported_at, $orders);
+      `,
+      bind: {
+        $city: city,
+        $tile_id: tileOf.get(city) ?? null,
+        $imported_at: importedAt,
+        $orders: JSON.stringify(cityOrders),
+      },
+    });
+  }
+  database.exec({
+    sql: `
+      INSERT INTO build_order_cities (city, tile_id, village_id, founded_at, imported_at, orders)
+      VALUES (1, (SELECT tile_id FROM villages WHERE id = $village_id), $village_id, $imported_at, $imported_at, '[]');
+    `,
+    bind: { $village_id: villageId, $imported_at: importedAt },
+  });
+  return byCity.get(1) ?? [];
+};
+
+// travisim-empire/1: Pillage First just founded `villageId` on `tileId`. If
+// the imported file has a city there, load its orders into the new village,
+// on the same clock as the starting village (the file's ticks count from the
+// import).
+export const importFoundedCityBuildOrder = (
+  database: DbFacade,
+  tileId: number,
+  villageId: number,
+  now: number,
+): BuildOrderImportResult | null => {
+  const exists =
+    database.selectValue({
+      sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'build_order_cities';",
+      schema: z.number(),
+    }) === 1;
+  if (!exists) {
+    return null;
+  }
+  const row = database.selectObject({
+    sql: `
+      SELECT city, imported_at AS importedAt, orders FROM build_order_cities
+      WHERE tile_id = $tile_id AND village_id IS NULL;
+    `,
+    bind: { $tile_id: tileId },
+    schema: z.strictObject({
+      city: z.number(),
+      importedAt: z.number(),
+      orders: z.string(),
+    }),
+  });
+  if (!row) {
+    return null;
+  }
+  database.exec({
+    sql: 'UPDATE build_order_cities SET village_id = $village_id, founded_at = $now WHERE city = $city;',
+    bind: { $village_id: villageId, $city: row.city, $now: now },
+  });
+  const orders = z.array(buildOrderEntrySchema).parse(JSON.parse(row.orders));
+  const result = importBuildOrder(database, villageId, orders, {
+    city: { importedAt: row.importedAt, now },
+  });
+  database.exec({
+    sql: 'UPDATE build_order_cities SET import_result = $result WHERE city = $city;',
+    bind: {
+      $result: JSON.stringify({
+        ...result,
+        skipped: result.skipped.filter(({ kind }) => kind !== 'already-built'),
+      }),
+      $city: row.city,
+    },
+  });
+  return result;
+};
+
 export const importBuildOrder = (
   database: DbFacade,
   villageId: number,
-  orders: BuildOrderEntry[],
-  { hero = false, seed }: { hero?: boolean; seed?: string } = {},
+  allOrders: BuildOrderEntry[],
+  {
+    hero = false,
+    seed,
+    city,
+  }: {
+    hero?: boolean;
+    seed?: string;
+    // a city founded later in a travisim-empire/1 file: same clock as the
+    // starting village's import, no world restart
+    city?: { importedAt: number; now: number };
+  } = {},
 ): BuildOrderImportResult => {
   const result: BuildOrderImportResult = {
     scheduled: 0,
@@ -122,27 +258,34 @@ export const importBuildOrder = (
     stoppedAt: null,
   };
 
-  // The import only makes sense with the local testing switches on
-  database.exec({
-    sql: `
-      UPDATE developer_settings
-      SET is_waiting_building_queue_enabled = 1,
-        is_single_building_queue_enabled = 1;
-    `,
-  });
-  // Older TraviSim files (format /1) have no hero; /2 has PF's hero production.
-  // TraviSim uses Travian's CP for village 2.
-  setHeroProductionDisabled(database, !hero);
-  setTravianVillageCulturePoints(database, true);
+  const importedAt = city?.importedAt ?? Date.now();
+  const now = city?.now ?? importedAt;
+  let orders = allOrders;
+
+  if (city === undefined) {
+    // The import only makes sense with the local testing switches on
+    database.exec({
+      sql: `
+        UPDATE developer_settings
+        SET is_waiting_building_queue_enabled = 1,
+          is_single_building_queue_enabled = 1;
+      `,
+    });
+    // Older TraviSim files (format /1) have no hero; /2 has PF's hero production.
+    // TraviSim uses Travian's CP for village 2 (and later villages).
+    setHeroProductionDisabled(database, !hero);
+    setTravianVillageCulturePoints(database, true);
+    // The world clock starts now, like the TraviSim run
+    restartWorldClock(database, villageId, importedAt);
+    if (allOrders.some((order) => (order.city ?? 1) !== 1)) {
+      orders = saveEmpireCities(database, villageId, importedAt, allOrders);
+    }
+  }
 
   // TraviSim building name -> Pillage First field id
   const fieldIdByName = new Map<string, number>();
   // Pillage First field id per order, for the sim comparison
   const fieldIdByIndex = new Map<number, number>();
-  const importedAt = Date.now();
-
-  // The world clock starts now, like the TraviSim run
-  restartWorldClock(database, villageId, importedAt);
 
   // Saved first: the first upgrade can start (and be logged) during the import
   saveBuildOrderImport(database, villageId, importedAt, orders);
@@ -152,7 +295,7 @@ export const importBuildOrder = (
   const hasMovements = orders.some(
     ({ type }) => type === 'raid' || type === 'scout',
   );
-  if (hasMovements) {
+  if (hasMovements && city === undefined) {
     const worldSeed = database.selectValue({
       sql: 'SELECT seed FROM servers LIMIT 1;',
       schema: z.string(),
@@ -249,7 +392,7 @@ export const importBuildOrder = (
       result.trades += 1;
       // A trade before any build is running is made right away, before the
       // next upgrade is queued (and maybe started)
-      makeDueBuildOrderTrades(database, createEvents, villageId, importedAt);
+      makeDueBuildOrderTrades(database, createEvents, villageId, now);
       continue;
     }
 
@@ -257,7 +400,11 @@ export const importBuildOrder = (
       order.type === 'research' ||
       order.type === 'train' ||
       order.type === 'raid' ||
-      order.type === 'scout'
+      order.type === 'scout' ||
+      order.type === 'settler' ||
+      order.type === 'celebration' ||
+      order.type === 'found' ||
+      order.type === 'ship'
     ) {
       // Run once the upgrades before it have started and PF can do it
       addBuildOrderAction(database, {
@@ -351,9 +498,9 @@ export const importBuildOrder = (
   saveBuildOrderFieldIds(database, villageId, orders, fieldIdByIndex);
 
   // Quests the sim claimed at the start (or after upgrades that already began)
-  claimDueBuildOrderQuests(database, villageId, importedAt);
-  makeDueBuildOrderTrades(database, createEvents, villageId, importedAt);
-  makeDueBuildOrderActions(database, createEvents, villageId, importedAt);
+  claimDueBuildOrderQuests(database, villageId, now);
+  makeDueBuildOrderTrades(database, createEvents, villageId, now);
+  makeDueBuildOrderActions(database, createEvents, villageId, now);
 
   return result;
 };
