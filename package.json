@@ -23,6 +23,7 @@
     "generate-github-data": "node scripts/generate-github-data.ts",
     "generate-screenshots": "node scripts/generate-screenshots.ts",
     "export-neighbours": "node scripts/local/export-neighbours.ts",
+    "export-tiles": "node scripts/local/export-tiles.ts",
     "replay-build-order": "node scripts/local/replay-build-order.ts"
   },
   "devDependencies": {

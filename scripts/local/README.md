@@ -73,3 +73,17 @@ Without a browser (fresh world from the seed, fake clock):
 ```powershell
 npm run replay-build-order -- --file raider.json --days 4.5 --out replay.json
 ```
+
+## Replay a TraviSim multi-city run (travisim-empire/1)
+
+Export it in TraviSim (`python -m travisim.export_empire --model runs/empire3/best_model.zip --out empire.json`),
+then create a world with the file's seed (23223ca711, Gauls, speed 3) and use the Import button, or headless:
+
+    npm run replay-build-order -- --file empire.json --days 30 --out empire-replay.json
+
+City 1's orders go into the starting village. The other cities' orders wait until Pillage First founds
+a village on their tile (settlers from the `found` entry), then load into that village on the same clock.
+New action types: `settler` (Residence), `celebration` (small), `found` (3 settlers; 750 of each resource
+are taken from the sending village, as in TraviSim) and `ship` (merchants to another city; sends what the
+village has if it has less). With the import, villages 3 and up need Travian's CP for the server speed too.
+The headless output lists each city: founding day sim vs PF and the first action its queue waits on.

@@ -7,6 +7,8 @@ import {
 } from '@react-router/dev/routes';
 
 export default [
+  // TBG replay (fork): a TraviSim run log, no game world needed
+  route('tbg', '(tbg)/page.tsx'),
   // Public routes
   layout('(public)/layout.tsx', [
     index('(public)/(index)/page.tsx'),

@@ -59,12 +59,24 @@ try {
   };
   const lines = [
     `PF: ${result.eventsResolved} events in ${days} days`,
-    `raids  sim ${simRaids.length}, loot ${sum(simRaids.map((r: { loot: Record<string, number> }) => sum(Object.values(r.loot))))} | PF ${result.raided.raids}, loot ${result.raided.total}`,
+    `raids  sim ${simRaids.length || (data.orders ?? []).filter((o: { type: string; tick?: number }) => o.type === 'raid' && (o.tick ?? 0) <= days * 1440).length}, loot ${sum(simRaids.map((r: { loot: Record<string, number> }) => sum(Object.values(r.loot))))} | PF ${result.raided.raids}, loot ${result.raided.total}`,
     `scout reports: PF ${result.scoutReports}`,
     `actions done ${result.actions.filter((a: { doneAt: number | null }) => a.doneAt !== null).length}/${result.actions.length}`,
     `troops PF ${JSON.stringify(result.troopsHome)}`,
     `first waiting action: ${JSON.stringify(result.actions.find((a: { doneAt: number | null }) => a.doneAt === null) ?? null)}`,
   ];
+  if (data.summary) {
+    lines.push(`sim summary (whole run): ${JSON.stringify(data.summary)}`);
+  }
+  // travisim-empire/1: each city, sim vs PF
+  for (const city of result.cities ?? []) {
+    const sim = (data.cities ?? []).find(
+      (c: { city: number }) => c.city === city.city,
+    );
+    lines.push(
+      `city ${city.city}: founded day sim ${sim ? (sim.foundedTick / 1440).toFixed(2) : '?'} | PF ${city.day === null ? 'not founded' : city.day.toFixed(2)}, levels ${city.sumOfLevels ?? '-'}, actions ${city.actionsDone}/${city.actions}, upgrades waiting ${city.upgradesWaiting ?? '-'}${city.firstWaiting ? `, waits on ${JSON.stringify(city.firstWaiting)}` : ''}${city.importResult?.stoppedAt ? `, import stopped: ${JSON.stringify(city.importResult.stoppedAt)}` : ''}`,
+    );
+  }
   // biome-ignore lint/suspicious/noConsole: command line output
   console.log(lines.join('\n'));
   if (values.out) {

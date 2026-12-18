@@ -24,6 +24,7 @@ import {
   selectBuildingIdsQuery,
   selectNewVillageFoundationTileByTileIdAndPlayerIdQuery,
 } from '../../../queries/troop-movement-queries';
+import { importFoundedCityBuildOrder } from '../../../utils/build-order-import';
 import { updatePlayerCulturePointsAt } from '../../../utils/culture-points';
 import { insertVillageFoundedReport } from '../../../utils/report';
 import { updateResourceSiteResourcesAt } from '../../../utils/resource-site';
@@ -208,6 +209,10 @@ const resolveFindNewVillageMovement: Resolver<
     originTileId,
     targetTileId: tileId,
   });
+
+  // Local testing (fork): a TraviSim multi-city file has orders for a city
+  // on this tile
+  importFoundedCityBuildOrder(database, tileId, newVillageId, resolvesAt);
 
   return {
     affectedVillageIds: [villageId, newVillageId],

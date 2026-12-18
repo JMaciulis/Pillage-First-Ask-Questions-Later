@@ -169,8 +169,60 @@ export const replayHeadless = async ({
       }),
     });
 
+    // travisim-empire/1: every village, when it was founded and how far its
+    // own orders got
+    const hasCities =
+      database.selectValue({
+        sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'build_order_cities';",
+        schema: z.number(),
+      }) === 1;
+    const cities = hasCities
+      ? database
+          .selectObjects({
+            sql: `
+              SELECT c.city, c.tile_id AS tileId, c.village_id AS villageId,
+                (SELECT SUM(level) FROM building_fields WHERE village_id = c.village_id) AS sumOfLevels,
+                c.founded_at AS foundedAt, c.import_result AS importResult
+              FROM build_order_cities c ORDER BY c.city;
+            `,
+            schema: z.strictObject({
+              city: z.number(),
+              tileId: z.number().nullable(),
+              villageId: z.number().nullable(),
+              sumOfLevels: z.number().nullable(),
+              foundedAt: z.number().nullable(),
+              importResult: z.string().nullable(),
+            }),
+          })
+          .map((c) => {
+            const done =
+              c.villageId === null
+                ? []
+                : getBuildOrderActions(database, c.villageId);
+            const upgradesLeft =
+              c.villageId === null
+                ? null
+                : database.selectValue({
+                    sql: 'SELECT COUNT(*) FROM scheduled_building_upgrades WHERE village_id = $village_id;',
+                    bind: { $village_id: c.villageId },
+                    schema: z.number(),
+                  });
+            return {
+              ...c,
+              importResult:
+                c.importResult === null ? null : JSON.parse(c.importResult),
+              day: c.foundedAt === null ? null : (c.foundedAt - start) / DAY_MS,
+              actionsDone: done.filter((a) => a.doneAt !== null).length,
+              actions: done.length,
+              upgradesWaiting: upgradesLeft,
+              firstWaiting: done.find((a) => a.doneAt === null) ?? null,
+            };
+          })
+      : [];
+
     return {
       import: result,
+      cities,
       // all raids (the battle reports below keep only PF's newest 1000)
       raided: getPlayerRaidedTotal(database, PLAYER_ID),
       comparison: getBuildOrderComparison(database, villageId).rows,

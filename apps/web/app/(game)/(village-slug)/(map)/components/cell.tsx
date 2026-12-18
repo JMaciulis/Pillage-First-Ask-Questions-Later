@@ -13,6 +13,7 @@ import {
 import type { useReputations } from 'app/(game)/(village-slug)/hooks/use-reputations';
 import { Icon } from 'app/components/icon';
 import { getOasisBonusIconType } from 'app/components/icons/utils/icons';
+import type { TbgOverlay } from '../tbg/tbg-store';
 import cellStyles from './cell.module.scss';
 
 type Tile = ReturnType<typeof useMap>['map'][0];
@@ -33,6 +34,36 @@ type CellBaseProps = {
   deleteMapMarker: (args: { tileId: number }) => void;
   onClick: (tileId: number) => void;
   getReputation: ReturnType<typeof useReputations>['getReputation'];
+  // TBG display mode: what a TraviSim run has on each tile now (null when no run is loaded)
+  tbgOverlay: ReadonlyMap<number, TbgOverlay> | null;
+};
+
+const TBG_SIZE = { sm: '38%', md: '52%', lg: '66%' } as const;
+
+const TbgMarker = ({ overlay }: { overlay: TbgOverlay }) => {
+  const size = TBG_SIZE[overlay.size];
+  const colour = overlay.colour ?? '#9c9c9c';
+  const shape =
+    overlay.kind === 'shrine'
+      ? '0%'
+      : overlay.kind === 'free-city'
+        ? '20%'
+        : '50%';
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
+      style={{
+        width: size,
+        height: size,
+        background: overlay.kind === 'free-city' ? 'transparent' : colour,
+        border: `3px solid ${overlay.underAttack ? '#ec4647' : overlay.kind === 'free-city' ? '#191919' : '#ffffff'}`,
+        borderRadius: shape,
+        transform: `translate(-50%, -50%)${overlay.kind === 'shrine' ? ' rotate(45deg)' : ''}`,
+        boxShadow: overlay.capital ? `0 0 0 3px ${colour}` : undefined,
+      }}
+    />
+  );
 };
 
 const wheatFields = new Set(['00018', '11115', '3339']);
@@ -161,6 +192,7 @@ export const Cell = ({
   magnification,
   onClick,
   getReputation,
+  tbgOverlay,
   ...cellProps
 }: CellComponentProps<CellBaseProps>) => {
   const tileIndex = gridSize * rowIndex + columnIndex;
@@ -192,8 +224,16 @@ export const Cell = ({
       type="button"
       style={style}
       data-tile-id={tileId}
-      className={className}
+      className={
+        tbgOverlay?.has(tileId) ? clsx(className, 'relative') : className
+      }
+      {...(tbgOverlay?.has(tileId) && {
+        'data-tbg-label': tbgOverlay.get(tileId)?.label,
+      })}
     >
+      {tbgOverlay?.has(tileId) && (
+        <TbgMarker overlay={tbgOverlay.get(tileId)!} />
+      )}
       {!isBorderTile && marker && (
         <Icon
           className={clsx(
@@ -215,6 +255,7 @@ export const Cell = ({
           magnification={magnification}
           onClick={onClick}
           getReputation={getReputation}
+          tbgOverlay={tbgOverlay}
           {...cellProps}
         />
       )}

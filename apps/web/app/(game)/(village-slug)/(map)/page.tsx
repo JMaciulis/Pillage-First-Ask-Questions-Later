@@ -54,6 +54,8 @@ import { useWindowSize } from 'app/hooks/use-window-size';
 import { lazyWithRetry } from 'app/utils/imports';
 import { MapCoordinates } from './components/map-coordinates';
 import { TileTooltip } from './components/tile-tooltip';
+import { TbgPanel } from './tbg/tbg-panel';
+import { overlayAt, selectTbgPlace, useTbg } from './tbg/tbg-store';
 
 const TileDialog = lazyWithRetry(async () => ({
   default: (
@@ -138,8 +140,17 @@ const MapPageContents = () => {
     y: 0,
   });
 
+  const tbg = useTbg();
+  // TBG display mode: redraw the overlay every 10 game minutes of the shared clock
+  const tbgMinute = Math.floor(tbg.t / 600);
+  const tbgOverlay = useMemo(
+    () => (tbg.run ? overlayAt(tbg.run, tbgMinute * 600) : null),
+    [tbg.run, tbgMinute],
+  );
+
   const fixedGridData = useMemo(() => {
     return {
+      tbgOverlay,
       map,
       gridSize,
       mapFilters,
@@ -155,12 +166,19 @@ const MapPageContents = () => {
           return;
         }
 
+        const tbgPlace = tbgOverlay?.get(tileId);
+        if (tbgPlace) {
+          selectTbgPlace(tbgPlace.key);
+          return;
+        }
+
         const tile = map[tileId - 1];
 
         openModal(tile);
       },
     };
   }, [
+    tbgOverlay,
     map,
     mapFilters,
     gridSize,
@@ -561,6 +579,7 @@ const MapPageContents = () => {
         onJump={({ x, y }) => syncScroll(scrollLeft(x), scrollTop(y), 'smooth')}
       />
       <MapFilters />
+      <TbgPanel />
     </main>
   );
 };
