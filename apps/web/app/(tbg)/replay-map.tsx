@@ -8,6 +8,10 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { FaCrown } from 'react-icons/fa6';
 import { decodeGraphicsProperty } from '@pillage-first/utils/map';
 import {
+  describeSend,
+  placeNames,
+  SEND_KINDS,
+  sendsAt,
   type TbgOverlay,
   type TbgRun,
   tileOfPlace,
@@ -163,14 +167,6 @@ const Place = ({
   );
 };
 
-const KIND_DASH: Record<string, string | undefined> = {
-  raid: '4 3',
-  reinforce: '1 3',
-  hold: '1 3',
-  found: '6 2 1 2',
-  ship: '1 3',
-};
-
 export const ReplayMap = ({
   run,
   t,
@@ -236,8 +232,13 @@ export const ReplayMap = ({
     }
   }, [focus]);
 
-  // armies on the road now
+  // armies on the road now: line in the sender's alliance colour (dash = kind); badge ring = kind
+  const names = useMemo(() => placeNames(run, t), [run, t]);
   const moving = useMemo(() => {
+    const colourOf = new Map<number, string | null>();
+    for (const [tile, place] of overlay) {
+      colourOf.set(tile, place.colour);
+    }
     const out: {
       key: string;
       from: [number, number];
@@ -245,29 +246,9 @@ export const ReplayMap = ({
       at: [number, number];
       colour: string;
       kind: string;
+      tip: string;
     }[] = [];
-    let lo = 0;
-    let hi = run.sends.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (run.sends[mid].t <= t) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    const colourOf = new Map<number, string | null>();
-    for (const [tile, place] of overlay) {
-      colourOf.set(tile, place.colour);
-    }
-    for (let i = lo - 1; i >= 0; i -= 1) {
-      const s = run.sends[i];
-      if (t - s.t > 2 * 86400) {
-        break;
-      }
-      if (s.arrives <= t) {
-        continue;
-      }
+    for (const s of sendsAt(run, t)) {
       const a = tileOfPlace(run, s.from);
       const b = tileOfPlace(run, s.to);
       const from = a === undefined ? undefined : run.xyOf.get(a);
@@ -276,17 +257,19 @@ export const ReplayMap = ({
         continue;
       }
       const f = (t - s.t) / Math.max(1, s.arrives - s.t);
+      const d = describeSend(s, names);
       out.push({
-        key: `${i}`,
+        key: `${s.order}-${s.t}-${s.from}-${s.to}`,
         from,
         to,
         at: [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f],
         colour: colourOf.get(a) ?? '#5f5f5f',
         kind: s.kind,
+        tip: `${d.title}\n${d.what}\n${d.lands}`,
       });
     }
     return out;
-  }, [run, t, overlay]);
+  }, [run, t, overlay, names]);
 
   const c = (x: number, y: number) => {
     const p = pos(grid, x, y);
@@ -382,27 +365,50 @@ export const ReplayMap = ({
           {moving.map((m) => {
             const [x1, y1] = c(m.from[0], m.from[1]);
             const [x2, y2] = c(m.to[0], m.to[1]);
-            const [x, y] = c(m.at[0], m.at[1]);
+            const kind = SEND_KINDS[m.kind] ?? SEND_KINDS.attack;
             return (
-              <g key={m.key}>
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke={m.colour}
-                  strokeWidth={2}
-                  strokeOpacity={0.8}
-                  strokeDasharray={KIND_DASH[m.kind]}
-                />
+              <line
+                key={m.key}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={m.colour}
+                strokeWidth={m.kind === 'attack' ? 2.5 : 1.5}
+                strokeOpacity={0.8}
+                strokeDasharray={kind.dash}
+              />
+            );
+          })}
+          {moving.map((m) => {
+            const [x, y] = c(m.at[0], m.at[1]);
+            const kind = SEND_KINDS[m.kind] ?? SEND_KINDS.attack;
+            const r = Math.max(7, zoom / 6);
+            return (
+              <g
+                key={m.key}
+                className="pointer-events-auto cursor-help"
+              >
+                <title>{m.tip}</title>
                 <circle
                   cx={x}
                   cy={y}
-                  r={m.kind === 'attack' ? 6 : 4}
+                  r={r}
                   fill={m.colour}
-                  stroke="#ffffff"
-                  strokeWidth={2}
+                  stroke={kind.colour}
+                  strokeWidth={3}
                 />
+                <text
+                  x={x}
+                  y={y}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize={r * 1.1}
+                  fill="#ffffff"
+                  fontWeight={700}
+                >
+                  {kind.badge}
+                </text>
               </g>
             );
           })}

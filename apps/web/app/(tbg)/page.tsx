@@ -20,15 +20,20 @@ import {
 import {
   allianceColour,
   allianceOfLord,
+  describeSend,
   loadTbgLog,
   openTbgTown,
   overlayAt,
+  placeNames,
+  SEND_KINDS,
   selectTbgPlace,
+  sendsAt,
   setTbgClock,
   setTbgView,
   snapshotAt,
   type TbgOverlay,
   type TbgRun,
+  type TbgSend,
   tileOfPlace,
   useTbg,
 } from 'app/(game)/(village-slug)/(map)/tbg/tbg-store';
@@ -71,6 +76,68 @@ const NavButton = ({
     </span>
   </button>
 );
+
+// movements to and from the selected place right now
+const OnTheRoad = ({
+  run,
+  t,
+  place,
+}: {
+  run: TbgRun;
+  t: number;
+  place: string;
+}) => {
+  const names = placeNames(run, t);
+  const all = sendsAt(run, t);
+  const lists: [string, TbgSend[]][] = [
+    ['Coming in', all.filter((s) => s.to === place)],
+    ['Going out', all.filter((s) => s.from === place)],
+  ];
+  const colourOfTown = (key: string) => {
+    const town = snapshotAt(run, t)?.towns.find((x) => x.id === key);
+    return town ? allianceColour(run, allianceOfLord(run, town.lord)) : null;
+  };
+  return (
+    <section className="mt-3 flex flex-col gap-2 text-xs">
+      {lists.map(([title, list]) => (
+        <div key={title}>
+          <h4 className="font-medium">
+            {title} ({list.length})
+          </h4>
+          {list.length === 0 && <p className="text-muted-foreground">none</p>}
+          <ul className="flex flex-col gap-1">
+            {list.slice(0, 40).map((s) => {
+              const kind = SEND_KINDS[s.kind] ?? SEND_KINDS.attack;
+              const d = describeSend(s, names);
+              return (
+                <li
+                  key={`${s.order}-${s.t}-${s.from}`}
+                  className="flex gap-2 rounded border-l-4 bg-muted/40 px-2 py-1"
+                  style={{ borderColor: kind.colour }}
+                >
+                  <span
+                    className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                    style={{
+                      background: colourOfTown(s.from) ?? '#5f5f5f',
+                      boxShadow: `0 0 0 2px ${kind.colour}`,
+                    }}
+                  >
+                    {kind.badge}
+                  </span>
+                  <span>
+                    <strong>{d.title}</strong>
+                    <br />
+                    {d.what} · {d.lands}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+};
 
 const TownList = ({
   run,
@@ -237,13 +304,8 @@ const TbgReplayPage = () => {
     }
     setFocus({ key, n: Date.now() });
   };
-  const onPlace = (place: TbgOverlay) => {
-    if (place.kind === 'town') {
-      openTbgTown(place.key);
-    } else {
-      selectTbgPlace(place.key);
-    }
-  };
+  // a click on the map only selects; the bottom buttons open the town's views
+  const onPlace = (place: TbgOverlay) => selectTbgPlace(place.key);
 
   const alliance = town ? allianceOfLord(run!, town.lord) : null;
 
@@ -399,6 +461,11 @@ const TbgReplayPage = () => {
               t={t}
               place={selected}
             />
+            <OnTheRoad
+              run={run}
+              t={t}
+              place={selected}
+            />
           </aside>
         )}
 
@@ -448,7 +515,8 @@ const TbgReplayPage = () => {
         {/* zoom + legend on the map */}
         {run && view === 'map' && (
           <div className="absolute bottom-3 right-3 z-30 flex flex-col items-end gap-2">
-            <div className="rounded-md border border-border bg-background/95 p-2 text-xs shadow">
+            <details className="max-w-64 rounded-md border border-border bg-background/95 p-2 text-xs shadow">
+              <summary className="cursor-pointer font-medium">Legend</summary>
               {run.header.alliances.map((a) => (
                 <div
                   key={a.id}
@@ -459,10 +527,26 @@ const TbgReplayPage = () => {
               ))}
               <div className="mt-1 text-muted-foreground">
                 ◆ shrine · ♔ capital · grey = NPC
-                <br />
-                lines = armies on the road
               </div>
-            </div>
+              <div className="mt-1 border-t border-border pt-1">
+                On the road: line + dot = sender's alliance, ring + dash = kind.
+                Hover a dot for troops.
+                {Object.entries(SEND_KINDS).map(([k, v]) => (
+                  <div
+                    key={k}
+                    className="flex items-center gap-1.5"
+                  >
+                    <span
+                      className="inline-flex size-4 items-center justify-center rounded-full bg-[#5f5f5f] text-[9px] font-bold text-white"
+                      style={{ boxShadow: `0 0 0 2px ${v.colour}` }}
+                    >
+                      {v.badge}
+                    </span>
+                    {v.label}
+                  </div>
+                ))}
+              </div>
+            </details>
             <div className="flex gap-1">
               <button
                 type="button"

@@ -103,6 +103,105 @@ export type TbgSend = {
   kind: string;
   from: string;
   to: string;
+  troops: Record<string, number>;
+  resources: Record<string, number>;
+  settlers: number;
+  order: string;
+};
+
+// what each movement kind means, its colour (ring + line) and one-letter badge
+export const SEND_KINDS: Record<
+  string,
+  { label: string; colour: string; badge: string; dash?: string }
+> = {
+  attack: { label: 'Attack', colour: '#ec4647', badge: '⚔' },
+  raid: { label: 'Raid', colour: '#f47230', badge: 'R', dash: '4 3' },
+  reinforce: {
+    label: 'Reinforcement',
+    colour: '#257de0',
+    badge: '⛨',
+    dash: '1 3',
+  },
+  hold: {
+    label: 'Shrine garrison',
+    colour: '#7b4fd1',
+    badge: '⛨',
+    dash: '1 3',
+  },
+  ship: { label: 'Resources', colour: '#d4a017', badge: '$', dash: '6 3' },
+  found: {
+    label: 'Settlers',
+    colour: '#ffffff',
+    badge: '⚑',
+    dash: '6 2 1 2',
+  },
+};
+
+// movements on the road at time t (newest first)
+export const sendsAt = (run: TbgRun, t: number): TbgSend[] => {
+  let lo = 0;
+  let hi = run.sends.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (run.sends[mid].t <= t) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  const out: TbgSend[] = [];
+  for (let i = lo - 1; i >= 0; i -= 1) {
+    const s = run.sends[i];
+    if (t - s.t > 2 * 86400) {
+      break;
+    }
+    if (s.arrives > t) {
+      out.push(s);
+    }
+  }
+  return out;
+};
+
+export const describeSend = (s: TbgSend, names: Map<string, string>) => {
+  const what = [
+    Object.entries(s.troops)
+      .filter(([, c]) => c > 0)
+      .map(([u, c]) => `${c} ${u.toLowerCase().replaceAll('_', ' ')}`)
+      .join(', '),
+    s.settlers ? `${s.settlers} settlers` : '',
+    s.kind === 'ship' || s.kind === 'found'
+      ? Object.entries(s.resources)
+          .map(([r, v]) => `${v} ${r}`)
+          .join(', ')
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' + ');
+  const name = (k: string) =>
+    names.get(k) ?? (k.startsWith('tile:') ? 'empty tile' : k);
+  return {
+    title: `${SEND_KINDS[s.kind]?.label ?? s.kind}: ${name(s.from)} → ${name(s.to)}`,
+    what: what || 'nothing',
+    lands: `lands day ${(s.arrives / 86400).toFixed(2)}`,
+  };
+};
+
+// readable names of every place at time t: towns (with their lord), shrines, free cities, NPCs
+export const placeNames = (run: TbgRun, t: number): Map<string, string> => {
+  const out = new Map<string, string>();
+  for (const npc of run.header.npc_villages ?? []) {
+    out.set(npc.id, 'NPC village');
+  }
+  for (const city of run.header.free_cities) {
+    out.set(city.id, `free city ${city.name}`);
+  }
+  for (const shrine of run.header.shrines) {
+    out.set(shrine.id, `shrine ${shrine.id}`);
+  }
+  for (const town of snapshotAt(run, t)?.towns ?? []) {
+    out.set(town.id, `${town.name} (lord ${town.lord})`);
+  }
+  return out;
 };
 
 export type TbgRun = {
@@ -256,6 +355,10 @@ export const parseTbgLog = (text: string, name: string, blob: Blob): TbgRun => {
         kind: String(line.kind),
         from: String(line.from),
         to: String(line.to),
+        troops: (line.troops as Record<string, number>) ?? {},
+        resources: (line.resources as Record<string, number>) ?? {},
+        settlers: Number(line.settlers ?? 0),
+        order: String(line.order ?? ''),
       });
     } else if (line.type === 'battle') {
       battles.push(line);
