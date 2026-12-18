@@ -54,7 +54,8 @@
 <div class="viz-root">
   <header>
     <h1>TBG stats</h1>
-    <label><input type="file" id="file" accept=".gz,.jsonl"> </label>
+    <label><input type="file" id="file" accept=".gz,.jsonl" multiple> </label>
+    <select id="runpick" title="Several runs of one world: pick which one to show" hidden></select>
     <button id="play" title="Play / pause (space)">Play</button>
     <select id="rate" title="Game time per real second">
       <option value="1800">30 min/s</option><option value="3600" selected>1 h/s</option>
@@ -65,7 +66,7 @@
     <span class="muted" id="status">Load a run log (run-*.jsonl.gz), open with ?log=URL, or open me from the PF map's TBG panel.</span>
   </header>
 
-  <div id="drop" class="panel">Drop a <b>run-*.jsonl.gz</b> file here.</div>
+  <div id="drop" class="panel">Drop one or more <b>run-*.jsonl.gz</b> files here (several runs of one world: switch between them at the top).</div>
 
   <div id="main" hidden>
     <div class="panel">
@@ -138,6 +139,8 @@ function parse(text) {
   return { header, snaps, end, holders };
 }
 
+const loaded = []; // several runs of one world: [{ name, run }]
+
 async function load(blob, name) {
   el('status').textContent = 'Loading ' + name + '…';
   try {
@@ -147,6 +150,20 @@ async function load(blob, name) {
     el('status').textContent = 'Could not read ' + name + ': ' + e.message;
     return;
   }
+  loaded.push({ name, run });
+  const pick = el('runpick');
+  pick.innerHTML = loaded.map((r, i) => {
+    const st = r.run.end && r.run.end.standings; const win = st && st.length ? ' (top: ' + st[0].name + ')' : '';
+    return `<option value="${i}">run ${r.run.header.run}${win}</option>`;
+  }).join('');
+  pick.value = String(loaded.length - 1);
+  pick.hidden = loaded.length < 2;
+  show();
+}
+
+function show() {
+  const name = loaded[Number(el('runpick').value)].name;
+  run = loaded[Number(el('runpick').value)].run;
   const h = run.header;
   el('status').textContent = `${name}: seed ${h.seed}, run ${h.run}, ${h.days} days, ${h.lords.length} lords`;
   el('seek').max = String(h.days * 86400);
@@ -156,9 +173,11 @@ async function load(blob, name) {
   render();
 }
 
-el('file').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) load(f, f.name); });
+async function loadAll(files) { for (const f of files) await load(f, f.name); }
+el('file').addEventListener('change', (e) => loadAll([...e.target.files]));
+el('runpick').addEventListener('change', show);
 el('drop').addEventListener('dragover', (e) => e.preventDefault());
-el('drop').addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) load(f, f.name); });
+el('drop').addEventListener('drop', (e) => { e.preventDefault(); loadAll([...e.dataTransfer.files]); });
 const params = new URLSearchParams(location.search);
 if (params.get('log')) {
   fetch(params.get('log')).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
