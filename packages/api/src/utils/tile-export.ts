@@ -26,6 +26,8 @@ const tileRowSchema = z.strictObject({
   composition: resourceFieldCompositionSchema.nullable(),
   village_id: numberSchema.nullable(),
   player_id: numberSchema.nullable(),
+  graphics: numberSchema.nullable(),
+  tribe: z.string().nullable(),
 });
 
 const oasisRowSchema = z.strictObject({
@@ -75,12 +77,15 @@ export const exportTiles = (
       SELECT
         t.id AS tile_id, t.x, t.y, tt.type,
         rfc.resource_field_composition AS composition,
-        v.id AS village_id, v.player_id
+        v.id AS village_id, v.player_id,
+        t.oasis_graphics AS graphics, tr.tribe
       FROM
         tiles t
           JOIN tile_type_ids tt ON tt.id = t.type_id
           LEFT JOIN resource_field_composition_ids rfc ON rfc.id = t.resource_field_composition_id
           LEFT JOIN villages v ON v.tile_id = t.id
+          LEFT JOIN players p ON p.id = v.player_id
+          LEFT JOIN tribe_ids tr ON tr.id = p.tribe_id
       WHERE t.x BETWEEN $min_x AND $max_x AND t.y BETWEEN $min_y AND $max_y
       ORDER BY t.id;`,
     bind: box,
@@ -142,7 +147,12 @@ export const exportTiles = (
             : row.player_id === PLAYER_ID
               ? 'player'
               : 'npc';
+        if (row.tribe !== null) {
+          tile.tribe = row.tribe;
+        }
       } else {
+        // bit-packed oasis artwork (decodeGraphicsProperty); 1-4 = map border
+        tile.graphics = row.graphics;
         tile.oasis = oases
           .filter(({ tile_id }) => tile_id === row.tile_id)
           .map(({ resource, bonus, village_id }) => ({

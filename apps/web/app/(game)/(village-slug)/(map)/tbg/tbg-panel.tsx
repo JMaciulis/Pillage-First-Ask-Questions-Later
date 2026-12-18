@@ -16,7 +16,7 @@ import {
   useTbg,
 } from './tbg-store';
 
-const RATES: [number, string][] = [
+export const RATES: [number, string][] = [
   [600, '10 min/s'],
   [3600, '1 h/s'],
   [21600, '6 h/s'],
@@ -24,27 +24,27 @@ const RATES: [number, string][] = [
 ];
 const AXES = ['economy', 'expansion', 'military', 'defence'];
 
-const day = (t: number) => (t / 86400).toFixed(2);
-const n = (v: number) =>
+export const day = (t: number) => (t / 86400).toFixed(2);
+export const n = (v: number) =>
   Math.abs(v) >= 1e6
     ? `${(v / 1e6).toFixed(2)}M`
     : Math.abs(v) >= 1e4
       ? `${Math.round(v / 1e3)}k`
       : String(Math.round(v));
-const troops = (t: Record<string, number> | undefined) =>
+export const troops = (t: Record<string, number> | undefined) =>
   Object.entries(t ?? {})
     .filter(([, c]) => c > 0)
     .map(([u, c]) => `${c} ${u.toLowerCase().replaceAll('_', ' ')}`)
     .join(', ') || 'none';
 
-const Swatch = ({ colour }: { colour: string | null }) => (
+export const Swatch = ({ colour }: { colour: string | null }) => (
   <span
     className="inline-block size-3 rounded-full border border-border align-middle"
     style={{ background: colour ?? '#9c9c9c' }}
   />
 );
 
-const openStatsWindow = () => {
+export const openStatsWindow = () => {
   window.open('/tbg/alliance-stats.html', 'tbg-stats', 'width=1400,height=900');
 };
 
@@ -95,7 +95,7 @@ const VectorBars = ({ vector }: { vector: Record<string, number> }) => (
   </div>
 );
 
-const TownDetails = ({
+export const TownDetails = ({
   run,
   t,
   place,

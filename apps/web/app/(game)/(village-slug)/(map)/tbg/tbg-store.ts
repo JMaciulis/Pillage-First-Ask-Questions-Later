@@ -84,6 +84,25 @@ export type TbgHeader = {
     y: number;
     points_per_h: number;
   }[];
+  npc_villages?: {
+    id: string;
+    x: number;
+    y: number;
+    population: number;
+    tribe: string;
+  }[];
+  start_towns?: { id: string; tile: number; name: string; lord: number }[];
+  // PF artwork of every tile in the area: [tile id, x, y, field layout or oasis graphics]
+  map?: [number, number, number, string | number][];
+};
+
+// one leg of troops / settlers on the road (from a "send" event)
+export type TbgSend = {
+  t: number;
+  arrives: number;
+  kind: string;
+  from: string;
+  to: string;
 };
 
 export type TbgRun = {
@@ -96,6 +115,10 @@ export type TbgRun = {
   // ownership changes between snapshots
   ownership: TbgLine[];
   battles: TbgLine[];
+  sends: TbgSend[];
+  // place key (T1, F3, S0, N123, tile:5513) -> PF tile id; tile id -> [x, y]
+  tileOf: Map<string, number>;
+  xyOf: Map<number, [number, number]>;
 };
 
 export type TbgOverlay = {
@@ -115,7 +138,11 @@ type State = {
   rate: number; // game seconds per real second
   selected: string | null; // place key
   status: string;
+  view: TbgView;
 };
+
+// the standalone replay page: the world map or the clicked town's PF-style views
+export type TbgView = 'map' | 'resources' | 'village';
 
 let state: State = {
   run: null,
@@ -124,6 +151,7 @@ let state: State = {
   rate: 3600,
   selected: null,
   status: '',
+  view: 'map',
 };
 const listeners = new Set<() => void>();
 
@@ -200,6 +228,7 @@ export const parseTbgLog = (text: string, name: string, blob: Blob): TbgRun => {
   const townEvents = new Map<string, TbgLine[]>();
   const ownership: TbgLine[] = [];
   const battles: TbgLine[] = [];
+  const sends: TbgSend[] = [];
   const push = (key: string, line: TbgLine) => {
     const list = townEvents.get(key);
     if (list) {
@@ -220,6 +249,14 @@ export const parseTbgLog = (text: string, name: string, blob: Blob): TbgRun => {
     } else if (line.type === 'town_founded' || line.type === 'town_taken') {
       ownership.push(line);
       push(String(line.town), line);
+    } else if (line.type === 'send') {
+      sends.push({
+        t: line.t,
+        arrives: Number(line.arrives),
+        kind: String(line.kind),
+        from: String(line.from),
+        to: String(line.to),
+      });
     } else if (line.type === 'battle') {
       battles.push(line);
       push(String(line.place), line);
@@ -230,14 +267,66 @@ export const parseTbgLog = (text: string, name: string, blob: Blob): TbgRun => {
   if (!header || header.format !== 'tbg-log/1') {
     throw new Error('not a TraviSim tbg-log/1 file');
   }
-  return { name, blob, header, snapshots, townEvents, ownership, battles };
+  const tileOf = new Map<string, number>();
+  const xyOf = new Map<number, [number, number]>();
+  const byXy = new Map<string, number>();
+  for (const [id, x, y] of header.map ?? []) {
+    xyOf.set(id, [x, y]);
+    byXy.set(`${x}|${y}`, id);
+  }
+  for (const town of header.start_towns ?? []) {
+    tileOf.set(town.id, town.tile);
+  }
+  for (const e of ownership) {
+    if (e.type === 'town_founded') {
+      tileOf.set(String(e.town), Number(e.tile));
+    }
+  }
+  for (const place of [...header.shrines, ...header.free_cities]) {
+    tileOf.set(place.id, place.tile);
+    xyOf.set(place.tile, xyOf.get(place.tile) ?? [place.x, place.y]);
+  }
+  for (const npc of header.npc_villages ?? []) {
+    const tile = byXy.get(`${npc.x}|${npc.y}`);
+    if (tile !== undefined) {
+      tileOf.set(npc.id, tile);
+    }
+  }
+  return {
+    name,
+    blob,
+    header,
+    snapshots,
+    townEvents,
+    ownership,
+    battles,
+    sends,
+    tileOf,
+    xyOf,
+  };
 };
+
+export const tileOfPlace = (run: TbgRun, key: string): number | undefined =>
+  key.startsWith('tile:') ? Number(key.slice(5)) : run.tileOf.get(key);
+
+export const setTbgView = (view: TbgView) => emit({ view });
+
+// open a town in the PF-style resources view
+export const openTbgTown = (key: string) =>
+  emit({ selected: key, view: 'resources' });
 
 export const loadTbgLog = async (blob: Blob, name: string) => {
   emit({ status: `Loading ${name}…` });
   try {
     const run = parseTbgLog(await readText(blob), name, blob);
-    emit({ run, t: 0, playing: false, selected: null, status: '' });
+    emit({
+      run,
+      t: 0,
+      playing: false,
+      selected: null,
+      status: '',
+      view: 'map',
+    });
     channel?.postMessage({ type: 'log', blob, name });
   } catch (error) {
     emit({ status: `Could not read ${name}: ${(error as Error).message}` });
@@ -245,7 +334,7 @@ export const loadTbgLog = async (blob: Blob, name: string) => {
 };
 
 export const closeTbgLog = () => {
-  emit({ run: null, playing: false, selected: null, status: '' });
+  emit({ run: null, playing: false, selected: null, status: '', view: 'map' });
 };
 
 // -- clock -----------------------------------------------------------------------------------------
