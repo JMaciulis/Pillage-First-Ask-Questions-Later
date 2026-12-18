@@ -121,25 +121,27 @@ export const TownDetails = ({
             : run.header.alliances.find((a) => a.id === now.holder)?.name}
         </p>
         <p>Neutral garrison: {troops(now?.garrison)}</p>
-        <div>
-          Stationed:
-          <ul className="ml-4 list-disc">
-            {Object.entries(now?.stationed ?? {}).map(([home, units]) => (
-              <li key={home}>
-                {home}: {troops(units)}
-              </li>
-            ))}
-          </ul>
+        <StationedByAlliance
+          run={run}
+          towns={snap?.towns ?? []}
+          stationed={now?.stationed ?? {}}
+        />
+        <div className="flex flex-wrap items-center gap-1">
+          Points:
+          {Object.entries(now?.points ?? {}).length === 0 && ' none yet'}
+          {Object.entries(now?.points ?? {}).map(([a, p]) => {
+            const al = run.header.alliances.find((x) => String(x.id) === a);
+            return (
+              <span
+                key={a}
+                className="rounded px-1.5 text-white"
+                style={{ background: al?.colour ?? '#5f5f5f' }}
+              >
+                {al?.name} {p}
+              </span>
+            );
+          })}
         </div>
-        <p>
-          Points:{' '}
-          {Object.entries(now?.points ?? {})
-            .map(
-              ([a, p]) =>
-                `${run.header.alliances.find((x) => String(x.id) === a)?.name} ${p}`,
-            )
-            .join(', ') || 'none yet'}
-        </p>
         <Recent events={events} />
       </div>
     );
@@ -265,6 +267,93 @@ export const TownDetails = ({
           ),
         )}
       />
+    </div>
+  );
+};
+
+// troops at a shrine, one colour-coded block per alliance (biggest first), towns inside
+const StationedByAlliance = ({
+  run,
+  towns,
+  stationed,
+}: {
+  run: TbgRun;
+  towns: { id: string; name: string; lord: number }[];
+  stationed: Record<string, Record<string, number>>;
+}) => {
+  const byTown = new Map(towns.map((x) => [x.id, x]));
+  const groups = new Map<
+    number | null,
+    { home: string; name: string; units: Record<string, number> }[]
+  >();
+  for (const [home, units] of Object.entries(stationed)) {
+    const town = byTown.get(home);
+    const alliance = town ? allianceOfLord(run, town.lord) : null;
+    const list = groups.get(alliance) ?? [];
+    list.push({
+      home,
+      name: town ? `${town.name} (lord ${town.lord})` : home,
+      units,
+    });
+    groups.set(alliance, list);
+  }
+  const total = (list: { units: Record<string, number> }[]) => {
+    const out: Record<string, number> = {};
+    for (const { units } of list) {
+      for (const [u, c] of Object.entries(units)) {
+        out[u] = (out[u] ?? 0) + c;
+      }
+    }
+    return out;
+  };
+  const sum = (u: Record<string, number>) => {
+    let out = 0;
+    for (const c of Object.values(u)) {
+      out += c;
+    }
+    return out;
+  };
+  const sorted = [...groups.entries()].sort(
+    (a, b) => sum(total(b[1])) - sum(total(a[1])),
+  );
+  if (sorted.length === 0) {
+    return <p>Stationed: nobody</p>;
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span>Stationed:</span>
+      {sorted.map(([alliance, list]) => {
+        const colour = allianceColour(run, alliance) ?? '#5f5f5f';
+        const name =
+          run.header.alliances.find((a) => a.id === alliance)?.name ??
+          'unknown';
+        return (
+          <details
+            key={String(alliance)}
+            className="rounded border-l-4 bg-muted/40 px-2 py-1"
+            style={{ borderColor: colour }}
+          >
+            <summary className="cursor-pointer">
+              <span
+                className="mr-1 rounded px-1.5 font-medium text-white"
+                style={{ background: colour }}
+              >
+                {name}
+              </span>
+              {list.length} towns · {troops(total(list))}
+            </summary>
+            <ul className="mt-1 ml-4 list-disc">
+              {list
+                .sort((a, b) => sum(b.units) - sum(a.units))
+                .map((x) => (
+                  <li key={x.home}>
+                    {x.name}: {troops(x.units)}
+                  </li>
+                ))}
+            </ul>
+          </details>
+        );
+      })}
     </div>
   );
 };

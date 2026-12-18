@@ -4,7 +4,7 @@
 // free cities use the Natar art; armies on the road are drawn as lines with a moving dot.
 
 import { clsx } from 'clsx';
-import { memo, useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { FaCrown } from 'react-icons/fa6';
 import { decodeGraphicsProperty } from '@pillage-first/utils/map';
 import {
@@ -60,7 +60,7 @@ const Ground = memo(({ run, grid }: { run: TbgRun; grid: Grid }) => {
         return (
           <div
             key={id}
-            className="absolute border border-black/10 bg-no-repeat bg-contain"
+            className="absolute border border-black/10 bg-no-repeat bg-contain pointer-events-none"
             style={{
               ...pos(grid, x, y),
               width: grid.px,
@@ -114,6 +114,8 @@ const Place = ({
       data-tbg-place={place.key}
       className={clsx(
         'absolute bg-no-repeat bg-contain cursor-pointer focus:outline-hidden',
+        // let a drag start on a town too
+        'touch-none',
         selected && 'z-20',
       )}
       style={{
@@ -193,6 +195,15 @@ export const ReplayMap = ({
   const grid: Grid = { ...area, px: zoom };
   const size = (area.max - area.min + 1) * zoom;
   const scroller = useRef<HTMLDivElement>(null);
+  // drag the map with the mouse; a drag doesn't count as a click on a town
+  const drag = useRef<{
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+    moved: boolean;
+  } | null>(null);
+  const [dragging, setDragging] = useState(false);
 
   // centre on the selected place (or the map centre when a run loads / the zoom changes)
   const centre = (x: number, y: number) => {
@@ -285,8 +296,57 @@ export const ReplayMap = ({
   return (
     <div
       ref={scroller}
-      className="absolute inset-0 overflow-auto bg-[#7d9c4b]"
+      className={clsx(
+        'absolute inset-0 overflow-auto bg-[#7d9c4b] select-none',
+        dragging ? 'cursor-grabbing' : 'cursor-grab',
+      )}
       data-testid="tbg-replay-map"
+      onPointerDown={(e) => {
+        if (e.button !== 0 || !scroller.current) {
+          return;
+        }
+        drag.current = {
+          x: e.clientX,
+          y: e.clientY,
+          left: scroller.current.scrollLeft,
+          top: scroller.current.scrollTop,
+          moved: false,
+        };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        const el = scroller.current;
+        if (!d || !el) {
+          return;
+        }
+        const dx = e.clientX - d.x;
+        const dy = e.clientY - d.y;
+        if (!d.moved && Math.hypot(dx, dy) > 4) {
+          d.moved = true;
+          setDragging(true);
+          el.setPointerCapture(e.pointerId);
+        }
+        if (d.moved) {
+          el.scrollLeft = d.left - dx;
+          el.scrollTop = d.top - dy;
+        }
+      }}
+      onPointerUp={(e) => {
+        if (scroller.current?.hasPointerCapture(e.pointerId)) {
+          scroller.current.releasePointerCapture(e.pointerId);
+        }
+        setDragging(false);
+        // keep `moved` until the click that follows, then forget the drag
+        setTimeout(() => {
+          drag.current = null;
+        }, 0);
+      }}
+      onClickCapture={(e) => {
+        if (drag.current?.moved) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      }}
     >
       <div
         className="relative"

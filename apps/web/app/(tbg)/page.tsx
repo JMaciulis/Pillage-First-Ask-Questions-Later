@@ -217,10 +217,9 @@ const TbgReplayPage = () => {
     [run, minute],
   );
   const snap = run ? snapshotAt(run, t) : null;
-  const town =
-    selected?.startsWith('T')
-      ? snap?.towns.find((x) => x.id === selected)
-      : undefined;
+  const town = selected?.startsWith('T')
+    ? snap?.towns.find((x) => x.id === selected)
+    : undefined;
   const layout = useMemo(() => {
     if (!run || !selected) {
       return '4446';
