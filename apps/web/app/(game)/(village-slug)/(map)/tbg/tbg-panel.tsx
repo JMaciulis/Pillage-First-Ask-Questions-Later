@@ -314,7 +314,10 @@ export const TownDetails = ({
           <p className="flex items-center gap-1">
             <GiHammerNails className="text-muted-foreground" />
             {town.building
-              .map((b) => `${pretty(b.building)} → ${b.level}`)
+              .map(
+                (b) =>
+                  `${pretty(b.building)} → ${b.level}, done d${day(b.done)}`,
+              )
               .join(', ')}
           </p>
         )}
@@ -534,10 +537,16 @@ const TroopRow = ({
 
 const pretty = (s: string) => s.replaceAll('_', ' ');
 
+// build time in game time: "12 min", "4.4 h"
+const dur = (seconds: number) =>
+  seconds < 3600
+    ? `${Math.round(seconds / 60)} min`
+    : `${(seconds / 3600).toFixed(1)} h`;
+
 const describeShort = (e: TbgLine): string => {
   switch (e.type) {
     case 'build_start':
-      return `${pretty(String(e.building))} → ${e.level}`;
+      return `${pretty(String(e.building))} → ${e.level} · ${dur(Number(e.done) - e.t)}`;
     case 'train_start':
       return `${e.count} ${pretty(String(e.unit).toLowerCase())}`;
     case 'research_start':
