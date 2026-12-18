@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TBG stats</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e2e2de; --grid: #ececea;
+    --text-primary: #191919; --text-secondary: #666666;
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+    --cursor: #191919;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-0: #111111; --surface-1: #191919; --border: #333333; --grid: #2a2a2a;
+      --text-primary: #efefef; --text-secondary: #9c9c9c;
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+      --cursor: #efefef;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; }
+  .viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 12px 16px 32px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
+  h1 { font-size: 16px; margin: 0 8px 0 0; }
+  button, select, input[type=text] { font: inherit; color: inherit; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+  button { cursor: pointer; }
+  #seek { flex: 1 1 300px; }
+  .clock { font-variant-numeric: tabular-nums; min-width: 120px; }
+  .muted { color: var(--text-secondary); }
+  .panel { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 500; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+  .chart h3 { font-size: 13px; margin: 0 0 4px; font-weight: 600; }
+  .chart .sub { color: var(--text-secondary); font-size: 12px; margin-bottom: 4px; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  svg text { fill: var(--text-secondary); font-size: 11px; }
+  .tip { position: fixed; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.15); display: none; z-index: 10; }
+  .tip td { border: 0; padding: 1px 4px; }
+  #drop { border: 2px dashed var(--border); border-radius: 8px; padding: 40px; text-align: center; }
+  .holder { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <h1>TBG stats</h1>
+    <label><input type="file" id="file" accept=".gz,.jsonl"> </label>
+    <button id="play" title="Play / pause (space)">Play</button>
+    <select id="rate" title="Game time per real second">
+      <option value="1800">30 min/s</option><option value="3600" selected>1 h/s</option>
+      <option value="21600">6 h/s</option><option value="86400">1 day/s</option>
+    </select>
+    <input type="range" id="seek" min="0" max="2592000" step="60" value="0">
+    <span class="clock" id="clock">day 0.00</span>
+    <span class="muted" id="status">Load a run log (run-*.jsonl.gz), or open with ?log=URL.</span>
+  </header>
+
+  <div id="drop" class="panel">Drop a <b>run-*.jsonl.gz</b> file here.</div>
+
+  <div id="main" hidden>
+    <div class="panel">
+      <div class="legend" id="legend"></div>
+      <table id="board"></table>
+    </div>
+    <div class="grid" id="charts"></div>
+  </div>
+  <div class="tip" id="tip"></div>
+</div>
+
+<script>
+'use strict';
+// Reads a TraviSim lord-world event log (format tbg-log/1) and shows alliance stats over time and
+// the shrine scoreboard. Shares its game-time cursor with the Pillage First map window through
+// BroadcastChannel("tbg-clock"): messages {t, playing, rate}, t in game seconds.
+
+const CHARTS = [
+  ['shrine_points', 'Shrine points', 'cumulative'],
+  ['off', 'Offence power', 'attack of all troops, now'],
+  ['def', 'Defence power', 'troops now, (inf + cav defence) / 2'],
+  ['off_lost', 'Offence power lost', 'all-time'],
+  ['def_lost', 'Defence power lost', 'all-time'],
+  ['res_h', 'Resources per hour', 'production now'],
+  ['gathered', 'Resources gathered', 'all-time'],
+  ['pop', 'Population', 'all towns'],
+  ['towns', 'Towns', 'owned now'],
+  ['raids', 'Raids sent', 'all-time'],
+  ['loot_banked', 'Loot banked', 'all-time'],
+  ['loot_wasted', 'Loot wasted (storage full)', 'all-time'],
+  ['raid_troops_lost', 'Troops lost on raids', 'all-time'],
+  ['towns_taken', 'Towns taken', 'all-time'],
+];
+
+const el = (id) => document.getElementById(id);
+const fmt = (v) => {
+  const a = Math.abs(v);
+  if (a >= 1e6) return (v / 1e6).toFixed(a >= 1e7 ? 1 : 2) + 'M';
+  if (a >= 1e4) return Math.round(v / 1e3) + 'k';
+  if (a >= 1e3) return (v / 1e3).toFixed(1) + 'k';
+  return String(Math.round(v * 10) / 10);
+};
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+let run = null; // {header, snaps, end, alliances}
+const clock = { t: 0, playing: false, rate: 3600 };
+const channel = 'BroadcastChannel' in window ? new BroadcastChannel('tbg-clock') : null;
+
+// ---- loading -----------------------------------------------------------------------------------
+
+async function textFrom(blob, gz) {
+  if (!gz) return await blob.text();
+  const stream = blob.stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(stream).text();
+}
+
+function parse(text) {
+  const snaps = [];
+  let header = null, end = null;
+  const holders = [];
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    const d = JSON.parse(line);
+    if (d.type === 'header') header = d;
+    else if (d.type === 'snapshot') snaps.push({ t: d.t, alliances: d.alliances, shrines: d.shrines, towns: d.towns.length });
+    else if (d.type === 'shrine_holder') holders.push(d);
+    else if (d.type === 'end') end = d;
+  }
+  if (!header || header.format !== 'tbg-log/1') throw new Error('not a tbg-log/1 file');
+  return { header, snaps, end, holders };
+}
+
+async function load(blob, name) {
+  el('status').textContent = 'Loading ' + name + '…';
+  try {
+    const gz = /\.gz$/.test(name) || (await blob.slice(0, 2).arrayBuffer().then((b) => new Uint8Array(b)[0] === 0x1f));
+    run = parse(await textFrom(blob, gz));
+  } catch (e) {
+    el('status').textContent = 'Could not read ' + name + ': ' + e.message;
+    return;
+  }
+  const h = run.header;
+  el('status').textContent = `${name}: seed ${h.seed}, run ${h.run}, ${h.days} days, ${h.lords.length} lords`;
+  el('seek').max = String(h.days * 86400);
+  el('drop').hidden = true;
+  el('main').hidden = false;
+  build();
+  render();
+}
+
+el('file').addEventListener('change', (e) => { const f = e.target.files[0]; if (f) load(f, f.name); });
+el('drop').addEventListener('dragover', (e) => e.preventDefault());
+el('drop').addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) load(f, f.name); });
+const params = new URLSearchParams(location.search);
+if (params.get('log')) {
+  fetch(params.get('log')).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+    .then((b) => load(b, params.get('log').split('/').pop()))
+    .catch((e) => { el('status').textContent = 'Could not fetch the log: ' + e.message; });
+}
+
+// ---- colours -------------------------------------------------------------------------------------
+
+const colour = (i) => `var(--series-${(i % 4) + 1})`; // alliance index in the header order
+
+// ---- charts ----------------------------------------------------------------------------------------
+
+function niceMax(v) { const p = 10 ** Math.floor(Math.log10(v)); for (const m of [1, 2, 2.5, 4, 5, 8, 10]) if (m * p >= v) return m * p; return 10 * p; }
+const W = 360, H = 150, PAD = { l: 44, r: 64, t: 6, b: 20 };
+const charts = [];
+
+function build() {
+  const h = run.header;
+  el('legend').innerHTML = h.alliances.map((a, i) =>
+    `<span><i class="swatch" style="background:${colour(i)}"></i>${esc(a.name)} <span class="muted">(${a.lords.length} lords)</span></span>`).join('');
+  const box = el('charts');
+  box.innerHTML = '';
+  charts.length = 0;
+  const days = h.days;
+  for (const [key, title, sub] of CHARTS) {
+    const series = h.alliances.map((a) => run.snaps.map((s) => (s.alliances.find((x) => x.id === a.id) || {})[key] || 0));
+    const max = niceMax(Math.max(1, ...series.flat()));
+    const x = (t) => PAD.l + (t / (days * 86400)) * (W - PAD.l - PAD.r);
+    const y = (v) => PAD.t + (1 - v / max) * (H - PAD.t - PAD.b);
+    const div = document.createElement('div');
+    div.className = 'panel chart';
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)} per alliance over time">`;
+    for (let k = 0; k <= 4; k++) {
+      const v = (max * k) / 4, yy = y(v);
+      svg += `<line x1="${PAD.l}" x2="${W - PAD.r}" y1="${yy}" y2="${yy}" stroke="var(--grid)" stroke-width="1"/>`;
+      svg += `<text x="${PAD.l - 6}" y="${yy + 4}" text-anchor="end">${fmt(v)}</text>`;
+    }
+    for (let d = 0; d <= days; d += 5) svg += `<text x="${x(d * 86400)}" y="${H - 4}" text-anchor="${d + 5 > days ? 'end' : 'middle'}">d${d}</text>`;
+    series.forEach((vals, i) => {
+      const pts = vals.map((v, j) => `${x(run.snaps[j].t).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+      svg += `<polyline points="${pts}" fill="none" stroke="${colour(i)}" stroke-width="2" stroke-linejoin="round"/>`;
+    });
+    svg += `<g class="ends"></g><line class="cur" y1="${PAD.t}" y2="${H - PAD.b}" stroke="var(--cursor)" stroke-width="1" stroke-dasharray="3 3"/>`;
+    svg += `<rect class="hit" x="${PAD.l}" y="0" width="${W - PAD.l - PAD.r}" height="${H}" fill="transparent"/></svg>`;
+    div.innerHTML = `<h3>${esc(title)}</h3><div class="sub">${esc(sub)}</div>${svg}`;
+    box.appendChild(div);
+    const c = { key, title, series, x, y, svg: div.querySelector('svg') };
+    charts.push(c);
+    const hit = div.querySelector('.hit');
+    hit.addEventListener('mousemove', (e) => hover(c, e));
+    hit.addEventListener('mouseleave', () => { el('tip').style.display = 'none'; });
+    hit.addEventListener('click', (e) => setClock({ t: tAt(c, e) }, true));
+  }
+}
+
+function tAt(c, e) {
+  const r = c.svg.getBoundingClientRect();
+  const px = ((e.clientX - r.left) / r.width) * W;
+  const frac = Math.min(1, Math.max(0, (px - PAD.l) / (W - PAD.l - PAD.r)));
+  return Math.round(frac * run.header.days * 86400 / 60) * 60;
+}
+
+function snapIndex(t) { // last snapshot at or before t
+  let lo = 0, hi = run.snaps.length - 1, best = 0;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (run.snaps[m].t <= t) { best = m; lo = m + 1; } else hi = m - 1; }
+  return best;
+}
+
+function hover(c, e) {
+  const t = tAt(c, e), j = snapIndex(t), tip = el('tip');
+  const rows = run.header.alliances.map((a, i) => ({ a, i, v: c.series[i][j] })).sort((p, q) => q.v - p.v);
+  tip.innerHTML = `<b>${esc(c.title)}</b> · day ${(run.snaps[j].t / 86400).toFixed(2)}<table>` +
+    rows.map(({ a, i, v }) => `<tr><td><i class="swatch" style="background:${colour(i)}"></i> ${esc(a.name)}</td><td>${fmt(v)}</td></tr>`).join('') + '</table>';
+  tip.style.display = 'block';
+  tip.style.left = Math.min(window.innerWidth - 220, e.clientX + 14) + 'px';
+  tip.style.top = e.clientY + 14 + 'px';
+}
+
+// ---- cursor + scoreboard -------------------------------------------------------------------------
+
+function render() {
+  el('clock').textContent = `day ${(clock.t / 86400).toFixed(2)}`;
+  el('seek').value = String(clock.t);
+  el('play').textContent = clock.playing ? 'Pause' : 'Play';
+  if (!run) return;
+  const j = snapIndex(clock.t);
+  for (const c of charts) {
+    const xx = c.x(clock.t);
+    const cur = c.svg.querySelector('.cur');
+    cur.setAttribute('x1', xx); cur.setAttribute('x2', xx);
+    // direct labels at the cursor, nudged apart
+    const labels = run.header.alliances.map((a, i) => ({ i, v: c.series[i][j], y: c.y(c.series[i][j]) })).sort((p, q) => p.y - q.y);
+    for (let k = 1; k < labels.length; k++) if (labels[k].y - labels[k - 1].y < 12) labels[k].y = labels[k - 1].y + 12;
+    c.svg.querySelector('.ends').innerHTML = labels.map((l) =>
+      `<circle cx="${c.x(run.snaps[j].t)}" cy="${c.y(l.v)}" r="4" fill="${colour(l.i)}" stroke="var(--surface-1)" stroke-width="2"/>` +
+      `<text x="${W - PAD.r + 6}" y="${l.y + 4}" style="fill:var(--text-primary)">${fmt(l.v)}</text>`).join('');
+  }
+  board(j);
+}
+
+function board(j) {
+  const h = run.header, s = run.snaps[j];
+  const shrines = h.shrines;
+  const holder = Object.fromEntries(s.shrines.map((x) => [x.id, x.holder]));
+  const idx = Object.fromEntries(h.alliances.map((a, i) => [a.id, i]));
+  const rows = h.alliances.map((a, i) => {
+    const st = s.alliances.find((x) => x.id === a.id) || {};
+    const per = shrines.map((sh) => {
+      const p = (s.shrines.find((x) => x.id === sh.id) || { points: {} }).points[String(a.id)] || 0;
+      return p;
+    });
+    return { a, i, st, per, total: st.shrine_points || 0 };
+  }).sort((p, q) => q.total - p.total || p.a.id - q.a.id);
+  const head = `<tr><th>Alliance</th><th>Shrine points</th>${shrines.map((sh) =>
+    `<th title="${sh.points_per_h} pt/h at ${sh.x}|${sh.y}">${esc(sh.id)} (${sh.x}|${sh.y})${holder[sh.id] != null
+      ? ` <i class="holder" style="background:${colour(idx[holder[sh.id]])}"></i>` : ''}</th>`).join('')}` +
+    `<th>Towns</th><th>Pop</th><th>Res/h</th><th>Offence</th><th>Defence</th><th>Loot banked</th><th>Taken / lost</th></tr>`;
+  const body = rows.map(({ a, i, st, per, total }) => `<tr><td><i class="swatch" style="background:${colour(i)}"></i> ${esc(a.name)}</td>` +
+    `<td><b>${fmt(total)}</b></td>${per.map((p) => `<td>${fmt(p)}</td>`).join('')}` +
+    `<td>${st.towns ?? 0}</td><td>${fmt(st.pop ?? 0)}</td><td>${fmt(st.res_h ?? 0)}</td><td>${fmt(st.off ?? 0)}</td>` +
+    `<td>${fmt(st.def ?? 0)}</td><td>${fmt(st.loot_banked ?? 0)}</td><td>${st.towns_taken ?? 0} / ${st.towns_lost ?? 0}</td></tr>`).join('');
+  const note = `<tr><td colspan="${shrines.length + 9}" class="muted">Shrines score from day 20 to day 30. ` +
+    `A dot in a shrine column marks its holder now. Holder = most defence stationed (50k minimum, top two within 5% = nobody).</td></tr>`;
+  el('board').innerHTML = head + body + note;
+}
+
+// ---- clock ---------------------------------------------------------------------------------------
+
+function setClock(next, broadcast) {
+  Object.assign(clock, next);
+  const max = run ? run.header.days * 86400 : Number(el('seek').max);
+  clock.t = Math.max(0, Math.min(max, clock.t));
+  el('rate').value = String(clock.rate);
+  if (broadcast && channel) channel.postMessage({ t: clock.t, playing: clock.playing, rate: clock.rate });
+  render();
+}
+
+if (channel) channel.onmessage = (e) => { const d = e.data || {}; if (typeof d.t === 'number') setClock(d, false); };
+el('play').addEventListener('click', () => setClock({ playing: !clock.playing }, true));
+el('rate').addEventListener('change', (e) => setClock({ rate: Number(e.target.value) }, true));
+el('seek').addEventListener('input', (e) => setClock({ t: Number(e.target.value) }, true));
+document.addEventListener('keydown', (e) => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); setClock({ playing: !clock.playing }, true); } });
+
+let last = performance.now(), lastSent = 0;
+function frame(now) {
+  const dt = (now - last) / 1000; last = now;
+  if (clock.playing && run) {
+    const max = run.header.days * 86400;
+    clock.t = Math.min(max, clock.t + dt * clock.rate);
+    if (clock.t >= max) clock.playing = false;
+    if (now - lastSent > 1000 && channel) { channel.postMessage({ t: clock.t, playing: clock.playing, rate: clock.rate }); lastSent = now; }
+    render();
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
