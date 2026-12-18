@@ -1,7 +1,21 @@
 // TBG display mode (fork): the control panel over the map (load a run, play / pause / seek, open
 // the stats window) and the details of the clicked town, shrine or free city at the cursor time.
 
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
+import { FaCrown, FaHouse } from 'react-icons/fa6';
+import {
+  GiBarracksTent,
+  GiCash,
+  GiCrossedSwords,
+  GiFlagObjective,
+  GiHammerNails,
+  GiMagnifyingGlass,
+  GiRun,
+  GiShield,
+  GiSwordwoman,
+  GiWheat,
+} from 'react-icons/gi';
+import { Icon } from 'app/components/icon';
 import {
   allianceColour,
   allianceOfLord,
@@ -80,11 +94,20 @@ const VectorBars = ({ vector }: { vector: Record<string, number> }) => (
         key={axis}
         className="flex items-center gap-2"
       >
-        <span className="w-20 text-muted-foreground">{axis}</span>
-        <span className="h-2 flex-1 rounded bg-muted">
+        <span
+          className="inline-flex w-24 items-center gap-1"
+          style={{ color: AXIS[axis].colour }}
+        >
+          {AXIS[axis].icon}
+          {axis}
+        </span>
+        <span className="h-2.5 flex-1 rounded bg-muted">
           <span
-            className="block h-2 rounded bg-primary"
-            style={{ width: `${Math.round((vector[axis] ?? 0) * 100)}%` }}
+            className="block h-2.5 rounded"
+            style={{
+              width: `${Math.round((vector[axis] ?? 0) * 100)}%`,
+              background: AXIS[axis].colour,
+            }}
           />
         </span>
         <span className="w-10 text-right tabular-nums">
@@ -169,105 +192,418 @@ export const TownDetails = ({
     );
   }
   const alliance = allianceOfLord(run, town.lord);
+  const colour = allianceColour(run, alliance) ?? '#5f5f5f';
   const lord = run.header.lords.find((l) => l.id === town.lord);
   const directives = events
     .filter((e) => e.type === 'directive')
-    .slice(-3)
+    .slice(-4)
     .reverse();
-  const builds = events
-    .filter(
-      (e) =>
-        e.type === 'build_start' ||
-        e.type === 'train_start' ||
-        e.type === 'research_start',
+  const builds = groupRuns(
+    events
+      .filter(
+        (e) =>
+          e.type === 'build_start' ||
+          e.type === 'train_start' ||
+          e.type === 'research_start',
+      )
+      .slice(-60),
+  )
+    .slice(-12)
+    .reverse();
+  const fights = events
+    .filter((e) =>
+      ['battle', 'order_report', 'town_taken', 'town_founded'].includes(e.type),
     )
-    .slice(-15)
+    .slice(-8)
     .reverse();
   return (
-    <div className="flex flex-col gap-2">
-      <h3 className="font-semibold">
-        <Swatch colour={allianceColour(run, alliance)} /> {town.name} ({town.x}|
-        {town.y}){town.capital ? ' · capital' : ''}
-      </h3>
-      <p className="text-muted-foreground">
-        Lord {town.lord} ({lord?.persona}),{' '}
-        {run.header.alliances.find((a) => a.id === alliance)?.name} · pop{' '}
-        {town.pop} · control {town.control}/100 · as of day {day(snap?.t ?? 0)}
-      </p>
-      <section>
-        <h4 className="font-medium">Vector sent to the mayor</h4>
+    <div className="flex flex-col gap-3">
+      <header
+        className="-mx-3 -mt-3 rounded-t-md px-3 py-2 text-white"
+        style={{ background: colour }}
+      >
+        <div className="flex items-center gap-1.5 text-sm font-semibold">
+          {town.capital && <FaCrown className="text-[#f2c94c]" />}
+          {town.name}
+          <span className="font-normal opacity-90">
+            ({town.x}|{town.y})
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 opacity-95">
+          <PersonaBadge persona={lord?.persona ?? '?'} />
+          lord {town.lord} ·{' '}
+          {run.header.alliances.find((a) => a.id === alliance)?.name} · pop{' '}
+          {town.pop}
+        </div>
+      </header>
+      <ControlBar value={town.control} />
+      <Section title="Vector sent to the mayor">
         <VectorBars vector={town.vector} />
-      </section>
-      <section>
-        <h4 className="font-medium">Lord's open orders</h4>
+      </Section>
+      <Section title="Lord's orders">
         {town.orders.length === 0 ? (
           <p className="text-muted-foreground">none</p>
         ) : (
-          <ul className="ml-4 list-disc">
+          <ul className="flex flex-col gap-1">
             {town.orders.map((o) => (
-              <li key={o.id}>
-                {o.id}: {o.kind} {o.target} ({o.size})
-                {o.at ? `, land day ${day(o.at)}` : ''}, expires day{' '}
-                {day(o.expires)}
-              </li>
+              <OrderChip
+                key={o.id}
+                kind={o.kind}
+                text={`${o.target} · ${o.size}${o.at ? ` · lands d${day(o.at)}` : ''} · expires d${day(o.expires)}`}
+              />
             ))}
           </ul>
         )}
-      </section>
-      <section>
-        <h4 className="font-medium">Last directives</h4>
-        <ul className="ml-4 list-disc">
+      </Section>
+      <Section title="Last directives">
+        <ul className="flex flex-col gap-1">
           {directives.map((d) => (
-            <li key={`${d.t}`}>
-              day {day(d.t)}:{' '}
-              {AXES.map((a) =>
-                ((d.vector as Record<string, number>)[a] ?? 0).toFixed(2),
-              ).join(' / ')}
-              {(d.orders as { kind: string; target: string }[]).length > 0 &&
-                ` · ${(d.orders as { kind: string; target: string }[]).map((o) => `${o.kind} ${o.target}`).join(', ')}`}
+            <li
+              key={`${d.t}`}
+              className="flex items-center gap-2"
+            >
+              <span className="w-12 text-muted-foreground tabular-nums">
+                d{day(d.t)}
+              </span>
+              <AxisStack values={d.vector as Record<string, number>} />
+              <span className="flex flex-wrap gap-1">
+                {(d.orders as { kind: string; target: string }[]).map((o) => (
+                  <KindTag
+                    key={`${o.kind}${o.target}`}
+                    kind={o.kind}
+                    text={o.target}
+                  />
+                ))}
+              </span>
             </li>
           ))}
         </ul>
-      </section>
-      <section>
-        <h4 className="font-medium">Now</h4>
-        <p>
-          Building:{' '}
-          {town.building
-            .map((b) => `${b.building.replaceAll('_', ' ')} ${b.level}`)
-            .join(', ') || 'nothing'}
-          {' · '}Training: {troops(town.training)}
-        </p>
-        <p>Home: {troops(town.troops_home)}</p>
-        <p>Away: {troops(town.troops_away)}</p>
-        <p>
-          Resources:{' '}
-          {Object.entries(town.resources)
-            .map(([r, v]) => `${r} ${n(v)}`)
-            .join(' · ')}
-        </p>
-        <p>
-          Spent: {AXES.map((a) => `${a} ${n(town.spent[a] ?? 0)}`).join(' · ')}
-        </p>
-      </section>
-      <section>
-        <h4 className="font-medium">Build orders (newest first)</h4>
-        <ul className="ml-4 list-disc">
-          {builds.map((e) => (
-            <li key={`${e.t}-${describe(e)}`}>
-              day {day(e.t)}: {describe(e)}
-            </li>
+      </Section>
+      <Section title="Now">
+        <div className="flex flex-wrap gap-1">
+          {(['wood', 'clay', 'iron', 'crop'] as const).map((r) => (
+            <span
+              key={r}
+              className="inline-flex items-center gap-1 rounded border border-border px-1.5 tabular-nums"
+            >
+              <Icon
+                type={r === 'crop' ? 'wheat' : r}
+                className="size-3.5"
+                shouldShowTooltip={false}
+              />
+              {n(town.resources[r] ?? 0)}
+            </span>
           ))}
-        </ul>
-      </section>
-      <Recent
-        events={events.filter((e) =>
-          ['battle', 'order_report', 'town_taken', 'town_founded'].includes(
-            e.type,
-          ),
+        </div>
+        <TroopRow
+          label="Home"
+          icon={<FaHouse />}
+          units={town.troops_home}
+        />
+        <TroopRow
+          label="Away"
+          icon={<GiRun />}
+          units={town.troops_away}
+        />
+        <TroopRow
+          label="Training"
+          icon={<GiBarracksTent />}
+          units={town.training}
+        />
+        {town.building.length > 0 && (
+          <p className="flex items-center gap-1">
+            <GiHammerNails className="text-muted-foreground" />
+            {town.building
+              .map((b) => `${pretty(b.building)} → ${b.level}`)
+              .join(', ')}
+          </p>
         )}
-      />
+        <div className="mt-1">
+          <span className="text-muted-foreground">Spent so far</span>
+          <AxisStack
+            values={town.spent}
+            wide
+          />
+        </div>
+      </Section>
+      <Section title="Build orders (newest first)">
+        <ul className="flex flex-col gap-0.5">
+          {builds.map((g) => (
+            <li
+              key={`${g.first.t}-${describe(g.first)}`}
+              className="flex items-center gap-1.5 border-l-4 pl-1.5"
+              style={{ borderColor: AXIS[String(g.first.axis)]?.colour }}
+            >
+              <span className="w-12 text-muted-foreground tabular-nums">
+                d{day(g.last.t)}
+              </span>
+              <BuildIcon e={g.first} />
+              <span className="flex-1">{describeShort(g.first)}</span>
+              {g.count > 1 && (
+                <span className="rounded bg-muted px-1 tabular-nums">
+                  ×{g.count}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Section>
+      {fights.length > 0 && (
+        <Section title="Battles and orders">
+          <ul className="flex flex-col gap-0.5">
+            {fights.map((e) => (
+              <EventRow
+                key={`${e.t}-${e.type}-${describe(e)}`}
+                e={e}
+              />
+            ))}
+          </ul>
+        </Section>
+      )}
     </div>
+  );
+};
+
+// -- small visual pieces -----------------------------------------------------------------------
+
+export const AXIS: Record<string, { colour: string; icon: ReactNode }> = {
+  economy: { colour: '#3f9d2f', icon: <GiWheat /> },
+  expansion: { colour: '#8e5bd6', icon: <GiFlagObjective /> },
+  military: { colour: '#e0413e', icon: <GiCrossedSwords /> },
+  defence: { colour: '#257de0', icon: <GiShield /> },
+};
+
+const PERSONA: Record<string, { colour: string; icon: ReactNode }> = {
+  builder: { colour: '#3f9d2f', icon: <GiHammerNails /> },
+  expander: { colour: '#8e5bd6', icon: <GiFlagObjective /> },
+  raider: { colour: '#e0413e', icon: <GiCrossedSwords /> },
+  turtle: { colour: '#257de0', icon: <GiShield /> },
+};
+
+const PersonaBadge = ({ persona }: { persona: string }) => (
+  <span
+    className="inline-flex items-center gap-1 rounded-full bg-white px-1.5 font-medium"
+    style={{ color: PERSONA[persona]?.colour ?? '#191919' }}
+  >
+    {PERSONA[persona]?.icon}
+    {persona}
+  </span>
+);
+
+const Section = ({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) => (
+  <section className="flex flex-col gap-1">
+    <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      {title}
+    </h4>
+    {children}
+  </section>
+);
+
+const ControlBar = ({ value }: { value: number }) => (
+  <div className="flex items-center gap-2">
+    <span className="w-14 text-muted-foreground">control</span>
+    <span className="h-2 flex-1 rounded bg-muted">
+      <span
+        className="block h-2 rounded"
+        style={{
+          width: `${Math.max(0, Math.min(100, value))}%`,
+          background:
+            value >= 99 ? '#3f9d2f' : value >= 50 ? '#d4a017' : '#e0413e',
+        }}
+      />
+    </span>
+    <span className="w-12 text-right tabular-nums">
+      {Math.round(value)}/100
+    </span>
+  </div>
+);
+
+// one bar split by axis share (directive vectors, spending)
+const AxisStack = ({
+  values,
+  wide = false,
+}: {
+  values: Record<string, number>;
+  wide?: boolean;
+}) => {
+  let total = 0;
+  for (const a of AXES) {
+    total += values[a] ?? 0;
+  }
+  return (
+    <span
+      className={`flex h-3 overflow-hidden rounded ${wide ? 'w-full' : 'w-28'}`}
+      title={AXES.map((a) => `${a} ${n(values[a] ?? 0)}`).join(' · ')}
+    >
+      {AXES.map((a) => (
+        <span
+          key={a}
+          style={{
+            width: `${total ? ((values[a] ?? 0) / total) * 100 : 0}%`,
+            background: AXIS[a].colour,
+          }}
+        />
+      ))}
+    </span>
+  );
+};
+
+const ORDER_KIND: Record<
+  string,
+  { colour: string; icon: ReactNode; label: string }
+> = {
+  attack: { colour: '#ec4647', icon: <GiCrossedSwords />, label: 'Attack' },
+  raid: { colour: '#f47230', icon: <GiSwordwoman />, label: 'Raid' },
+  reinforce: { colour: '#257de0', icon: <GiShield />, label: 'Reinforce' },
+  hold: { colour: '#7b4fd1', icon: <GiShield />, label: 'Hold' },
+  ship: { colour: '#d4a017', icon: <GiCash />, label: 'Ship' },
+  found: { colour: '#3f9d2f', icon: <GiFlagObjective />, label: 'Found' },
+};
+
+const KindTag = ({ kind, text }: { kind: string; text: string }) => {
+  const k = ORDER_KIND[kind] ?? { colour: '#5f5f5f', icon: null, label: kind };
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded px-1 text-white"
+      style={{ background: k.colour }}
+      title={k.label}
+    >
+      {k.icon}
+      {text.startsWith('tile:') ? 'tile' : text}
+    </span>
+  );
+};
+
+const OrderChip = ({ kind, text }: { kind: string; text: string }) => {
+  const k = ORDER_KIND[kind] ?? { colour: '#5f5f5f', icon: null, label: kind };
+  return (
+    <li
+      className="flex items-center gap-1.5 rounded border-l-4 bg-muted/40 px-1.5 py-0.5"
+      style={{ borderColor: k.colour }}
+    >
+      <span style={{ color: k.colour }}>{k.icon}</span>
+      <strong>{k.label}</strong> {text}
+    </li>
+  );
+};
+
+const unitIcon = (u: string) =>
+  u.toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+
+const TroopRow = ({
+  label,
+  icon,
+  units,
+}: {
+  label: string;
+  icon: ReactNode;
+  units: Record<string, number> | undefined;
+}) => {
+  const list = Object.entries(units ?? {}).filter(([, c]) => c > 0);
+  return (
+    <p className="flex flex-wrap items-center gap-1.5">
+      <span className="inline-flex w-16 items-center gap-1 text-muted-foreground">
+        {icon}
+        {label}
+      </span>
+      {list.length === 0 && <span className="text-muted-foreground">-</span>}
+      {list.map(([u, c]) => (
+        <span
+          key={u}
+          className="inline-flex items-center gap-0.5 tabular-nums"
+          title={pretty(u.toLowerCase())}
+        >
+          <Icon
+            // biome-ignore lint/suspicious/noExplicitAny: unit ids map onto PF icon names
+            type={unitIcon(u) as any}
+            className="size-3.5"
+            shouldShowTooltip={false}
+          />
+          {c}
+        </span>
+      ))}
+    </p>
+  );
+};
+
+const pretty = (s: string) => s.replaceAll('_', ' ');
+
+const describeShort = (e: TbgLine): string => {
+  switch (e.type) {
+    case 'build_start':
+      return `${pretty(String(e.building))} → ${e.level}`;
+    case 'train_start':
+      return `${e.count} ${pretty(String(e.unit).toLowerCase())}`;
+    case 'research_start':
+      return `research ${pretty(String(e.unit).toLowerCase())}`;
+    default:
+      return describe(e);
+  }
+};
+
+const BuildIcon = ({ e }: { e: TbgLine }) => {
+  if (e.type === 'train_start') {
+    return (
+      <Icon
+        // biome-ignore lint/suspicious/noExplicitAny: unit ids map onto PF icon names
+        type={unitIcon(String(e.unit)) as any}
+        className="size-3.5"
+        shouldShowTooltip={false}
+      />
+    );
+  }
+  if (e.type === 'research_start') {
+    return <GiMagnifyingGlass />;
+  }
+  return <GiHammerNails />;
+};
+
+// "train 5 phalanx" fourteen times in a row -> one line ×14
+const groupRuns = (list: TbgLine[]) => {
+  const out: { first: TbgLine; last: TbgLine; count: number }[] = [];
+  for (const e of list) {
+    const prev = out.at(-1);
+    const key = e.type === 'train_start' ? `${e.type}${e.unit}` : '';
+    const prevKey =
+      prev && prev.first.type === 'train_start'
+        ? `${prev.first.type}${prev.first.unit}`
+        : null;
+    if (prev && key && key === prevKey) {
+      prev.last = e;
+      prev.count += 1;
+    } else {
+      out.push({ first: e, last: e, count: 1 });
+    }
+  }
+  return out;
+};
+
+const EventRow = ({ e }: { e: TbgLine }) => {
+  const good =
+    e.type === 'town_founded' ||
+    (e.type === 'battle' && e.won === false) ||
+    (e.type === 'order_report' && e.result === 'done');
+  const bad =
+    e.type === 'town_taken' ||
+    (e.type === 'battle' && e.won === true) ||
+    (e.type === 'order_report' && e.result !== 'done');
+  return (
+    <li className="flex items-start gap-1.5">
+      <span className="w-12 shrink-0 text-muted-foreground tabular-nums">
+        d{day(e.t)}
+      </span>
+      <span
+        className="mt-1 size-2 shrink-0 rounded-full"
+        style={{ background: good ? '#3f9d2f' : bad ? '#e0413e' : '#9c9c9c' }}
+      />
+      <span>{describe(e)}</span>
+    </li>
   );
 };
 
