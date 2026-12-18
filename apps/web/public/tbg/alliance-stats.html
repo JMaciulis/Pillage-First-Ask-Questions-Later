@@ -62,7 +62,7 @@
     </select>
     <input type="range" id="seek" min="0" max="2592000" step="60" value="0">
     <span class="clock" id="clock">day 0.00</span>
-    <span class="muted" id="status">Load a run log (run-*.jsonl.gz), or open with ?log=URL.</span>
+    <span class="muted" id="status">Load a run log (run-*.jsonl.gz), open with ?log=URL, or open me from the PF map's TBG panel.</span>
   </header>
 
   <div id="drop" class="panel">Drop a <b>run-*.jsonl.gz</b> file here.</div>
@@ -297,7 +297,14 @@ function setClock(next, broadcast) {
   render();
 }
 
-if (channel) channel.onmessage = (e) => { const d = e.data || {}; if (typeof d.t === 'number') setClock(d, false); };
+if (channel) {
+  channel.onmessage = (e) => {
+    const d = e.data || {};
+    if (d.type === 'log' && d.blob) load(d.blob, d.name || 'run log'); // the PF map window's run
+    else if (typeof d.t === 'number') setClock({ t: d.t, playing: Boolean(d.playing), rate: Number(d.rate) || clock.rate }, false);
+  };
+  if (!params.get('log')) channel.postMessage({ type: 'hello' }); // ask an open PF map window for its run
+}
 el('play').addEventListener('click', () => setClock({ playing: !clock.playing }, true));
 el('rate').addEventListener('change', (e) => setClock({ rate: Number(e.target.value) }, true));
 el('seek').addEventListener('input', (e) => setClock({ t: Number(e.target.value) }, true));
